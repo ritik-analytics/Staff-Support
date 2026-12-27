@@ -50,18 +50,12 @@ jobs:
           npm run build
           rm -rf android
           npx cap add android
-          npx cap sync android 
+          npx cap sync android
 
       - name: Configure release build compatibility & app metadata
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           sed -i 's/minifyEnabled true/minifyEnabled false/g' android/app/build.gradle
-          if [ ! -d "$SDK_ROOT/platforms/android-37.0" ]; then
-            BEST_API=$(ls "$SDK_ROOT/platforms" | grep -E '^android-[0-9]+$' | sed 's/android-//' | sort -n | tail -n 1)
-            echo "Using Android API $BEST_API"
-            sed -i "s/compileSdkVersion = 37/compileSdkVersion = $BEST_API/g" android/variables.gradle
-            sed -i "s/targetSdkVersion = 37/targetSdkVersion = $BEST_API/g" android/variables.gradle
-          fi
           if ! grep -q "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml; then
             sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' android/app/src/main/AndroidManifest.xml
           fi
@@ -102,7 +96,10 @@ jobs:
       - name: Zipalign and sign release APK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          BUILD_TOOLS_DIR=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
+          BUILD_TOOLS_DIR=$(ls -d "$SDK_ROOT"/build-tools/[0-9]*.[0-9]*.[0-9]* 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$BUILD_TOOLS_DIR" ]; then
+            BUILD_TOOLS_DIR=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
+          fi
           RAW_APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
           echo "Found APK: $RAW_APK"
           if [ -z "$RAW_APK" ]; then
