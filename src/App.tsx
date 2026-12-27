@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
 import {
   Ambulance,
   Banknote,
@@ -49,7 +59,7 @@ import type {
   WorkerRequest,
 } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { LoginScreen } from './components/LoginScreen';
+import { LoginScreen, VerifyEmailScreen } from './components/LoginScreen';
 import { ToastNotice } from './components/ui/Primitives';
 import { HomeView } from './components/views/HomeView';
 import { ProfileView } from './components/views/ProfileView';
@@ -148,6 +158,22 @@ function LabourAppInner() {
     setNotifications(data.notifications);
   }, []);
 
+  const loadUserWorkspace = useCallback(
+    async (activeUser: User) => {
+      setLoadingData(true);
+      try {
+        const p = await ensureWorkerProfile(activeUser);
+        setProfile(p);
+        setLang(p.preferredLang || 'hi');
+        await refreshData(activeUser.uid);
+      } finally {
+        setLoadingData(false);
+        setAuthReady(true);
+      }
+    },
+    [refreshData]
+  );
+
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
@@ -162,19 +188,16 @@ function LabourAppInner() {
         setAuthReady(true);
         return;
       }
-      setLoadingData(true);
-      try {
-        const p = await ensureWorkerProfile(nextUser);
-        setProfile(p);
-        setLang(p.preferredLang || 'hi');
-        await refreshData(nextUser.uid);
-      } finally {
+      if (!nextUser.emailVerified) {
+        setProfile(null);
         setLoadingData(false);
         setAuthReady(true);
+        return;
       }
+      await loadUserWorkspace(nextUser);
     });
     return unsub;
-  }, [refreshData]);
+  }, [loadUserWorkspace]);
 
   const handleToggleLang = async () => {
     const next: Lang = lang === 'hi' ? 'en' : 'hi';
@@ -185,8 +208,45 @@ function LabourAppInner() {
     }
   };
 
-  const handleSignIn = async () => {
+  const handleGoogleSignIn = async () => {
     await signInWithPopup(auth, googleProvider);
+  };
+
+  const handleEmailSignIn = async (email: string, password: string) => {
+    await signInWithEmailAndPassword(auth, email, password);
+  };
+
+  const handleEmailSignUp = async (fullName: string, email: string, password: string) => {
+    const cred = await createUserWithEmailAndPassword(auth, email, password);
+    if (fullName.trim()) {
+      await updateProfile(cred.user, { displayName: fullName.trim() });
+    }
+    await sendEmailVerification(cred.user);
+    setUser(cred.user);
+  };
+
+  const handlePasswordReset = async (email: string) => {
+    await sendPasswordResetEmail(auth, email);
+  };
+
+  const handleCheckVerified = async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+    await current.reload();
+    const refreshed = auth.currentUser;
+    if (refreshed && refreshed.emailVerified) {
+      await refreshed.getIdToken(true);
+      setUser(refreshed);
+      await loadUserWorkspace(refreshed);
+      return true;
+    }
+    return false;
+  };
+
+  const handleResendVerification = async () => {
+    const current = auth.currentUser;
+    if (!current) return;
+    await sendEmailVerification(current);
   };
 
   const handleLogout = async () => {
@@ -227,7 +287,29 @@ function LabourAppInner() {
   }
 
   if (!user) {
-    return <LoginScreen lang={lang} onToggleLang={handleToggleLang} onSignIn={handleSignIn} />;
+    return (
+      <LoginScreen
+        lang={lang}
+        onToggleLang={handleToggleLang}
+        onGoogleSignIn={handleGoogleSignIn}
+        onEmailSignIn={handleEmailSignIn}
+        onEmailSignUp={handleEmailSignUp}
+        onPasswordReset={handlePasswordReset}
+      />
+    );
+  }
+
+  if (!user.emailVerified) {
+    return (
+      <VerifyEmailScreen
+        lang={lang}
+        email={user.email || ''}
+        onToggleLang={handleToggleLang}
+        onCheckVerified={handleCheckVerified}
+        onResend={handleResendVerification}
+        onLogout={handleLogout}
+      />
+    );
   }
 
   if (loadingData || !profile) {

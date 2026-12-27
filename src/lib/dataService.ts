@@ -44,10 +44,11 @@ export async function ensureWorkerProfile(user: User): Promise<WorkerProfile> {
       return snap.data() as WorkerProfile;
     }
 
+    const rawName = (user.displayName || user.email?.split('@')[0] || 'SVR Worker').trim();
     const newProfile: WorkerProfile = {
       ownerId: user.uid,
       employeeCode: makeEmployeeCode(user.uid),
-      fullName: cleanStr(user.displayName || 'Rajesh Kumar', 100),
+      fullName: cleanStr(rawName.length >= 2 ? rawName : 'SVR Worker', 100),
       fatherName: 'Mahesh Kumar',
       dob: '1994-06-14',
       mobile: '+91 98765 43210',
