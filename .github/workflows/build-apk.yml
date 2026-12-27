@@ -57,7 +57,7 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           sed -i 's/minifyEnabled true/minifyEnabled false/g' android/app/build.gradle
           if [ ! -d "$SDK_ROOT/platforms/android-37" ]; then
-            BEST_API=$(ls "$SDK_ROOT/platforms" | sed 's/android-//' | sort -n | tail -n 1)
+          BEST_API=$(ls "$SDK_ROOT/platforms" | grep -E '^android-[0-9]+$' | sed 's/android-//' | sort -n | tail -n 1)
             echo "Using Android API $BEST_API"
             sed -i "s/compileSdkVersion = 37/compileSdkVersion = $BEST_API/g" android/variables.gradle
             sed -i "s/targetSdkVersion = 37/targetSdkVersion = $BEST_API/g" android/variables.gradle
