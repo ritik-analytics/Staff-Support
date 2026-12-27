@@ -1,4 +1,4 @@
-import type { Lang, ModuleId, RequestStatus, SupervisorModuleId } from '../types';
+import type { AdminModuleId, Lang, ModuleId, RequestStatus, SupervisorModuleId } from '../types';
 
 export const APP_TEXT = {
   en: {
@@ -39,6 +39,16 @@ export const APP_TEXT = {
     sup_crew: 'Crew',
     sup_salary: 'Salary Slip',
     sup_admin: 'Admin',
+    adminBrand: 'SVR Command Center',
+    adminSubtitle: 'Multi-Site Admin Portal',
+    admin_overview: 'Overview',
+    admin_attendance: 'Attendance',
+    admin_approvals: 'Approvals & SLA',
+    admin_safety: 'Safety PPE OTP',
+    admin_crew: 'Crew & Roster',
+    admin_salary: 'Payroll & Slips',
+    admin_supervisors: 'Supervisors',
+    admin_confidential: 'Confidential Vault',
     pending: 'Pending',
     approved: 'Approved',
     rejected: 'Rejected',
@@ -128,6 +138,16 @@ export const APP_TEXT = {
     sup_crew: 'लेबर टीम',
     sup_salary: 'सैलरी स्लिप',
     sup_admin: 'एडमिन',
+    adminBrand: 'SVR एडमिन पोर्टल',
+    adminSubtitle: 'सभी साइट व ऐप कंट्रोल',
+    admin_overview: 'डैशबोर्ड ओवरव्यू',
+    admin_attendance: 'हाजिरी व OT',
+    admin_approvals: 'स्वीकृति व SLA',
+    admin_safety: 'सेफ्टी PPE OTP',
+    admin_crew: 'लेबर व रोस्टर',
+    admin_salary: 'सैलरी व रिपोर्ट',
+    admin_supervisors: 'सुपरवाइजर लिस्ट',
+    admin_confidential: 'गोपनीय शिकायतें',
     pending: 'लंबित',
     approved: 'स्वीकृत',
     rejected: 'अस्वीकृत',
@@ -186,7 +206,10 @@ export function getStatusLabel(status: RequestStatus | string, lang: Lang): stri
   return dict[status] || status.replaceAll('_', ' ');
 }
 
-export function getModuleLabel(id: ModuleId | SupervisorModuleId, lang: Lang): string {
+export function getModuleLabel(
+  id: ModuleId | SupervisorModuleId | AdminModuleId,
+  lang: Lang
+): string {
   const dict = APP_TEXT[lang] as Record<string, string>;
   return dict[id] || id;
 }

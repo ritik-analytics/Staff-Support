@@ -55,6 +55,7 @@ import type {
   ConfidentialComplaint,
   Lang,
   ModuleId,
+  PortalMode,
   SalarySlip,
   TeamLeaveSlot,
   WorkerComplaint,
@@ -64,6 +65,7 @@ import type {
 } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen, VerifyEmailScreen } from './components/LoginScreen';
+import { AdminShell } from './components/admin/AdminShell';
 import { SupervisorShell } from './components/supervisor/SupervisorShell';
 import { ToastNotice } from './components/ui/Primitives';
 import { HomeView } from './components/views/HomeView';
@@ -135,7 +137,7 @@ const NAV_GROUPS: Array<{
 function WorkforceAppInner() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [portalMode, setPortalMode] = useState<AppFlavor>(APP_FLAVOR);
+  const [portalMode, setPortalMode] = useState<PortalMode>(APP_FLAVOR);
   const [profile, setProfile] = useState<WorkerProfile | null>(null);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [salarySlips, setSalarySlips] = useState<SalarySlip[]>([]);
@@ -152,10 +154,14 @@ function WorkforceAppInner() {
   const [notice, setNotice] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
 
   useEffect(() => {
-    if (APP_FLAVOR === 'supervisor') {
+    if (APP_FLAVOR === 'supervisor' || portalMode === 'supervisor') {
       document.title = 'SVR Supervisor – Site Sync Portal';
+    } else if (portalMode === 'admin') {
+      document.title = 'SVR Admin Command Center';
+    } else {
+      document.title = 'SVR Engineering – Labour Support Portal';
     }
-  }, []);
+  }, [portalMode]);
 
   const showNotice = useCallback((text: string, tone: 'success' | 'error' = 'success') => {
     setNotice({ text, tone });
@@ -204,10 +210,29 @@ function WorkforceAppInner() {
         setAuthReady(true);
         return;
       }
+      if (isAdminEmail(nextUser.email)) {
+        setPortalMode('admin');
+        setLoadingData(false);
+        setAuthReady(true);
+        return;
+      }
+      setPortalMode('labour');
       await bootstrapWorkerProfile(nextUser);
     });
     return unsub;
   }, [bootstrapWorkerProfile]);
+
+  useEffect(() => {
+    if (
+      APP_FLAVOR === 'labour' &&
+      portalMode === 'labour' &&
+      user?.emailVerified &&
+      !profile &&
+      !loadingData
+    ) {
+      void bootstrapWorkerProfile(user);
+    }
+  }, [portalMode, user, profile, loadingData, bootstrapWorkerProfile]);
 
   const activeWorkerUid =
     APP_FLAVOR === 'labour' &&
@@ -278,7 +303,11 @@ function WorkforceAppInner() {
       if (APP_FLAVOR === 'supervisor') {
         setPortalMode('supervisor');
         setAuthReady(true);
+      } else if (isAdminEmail(refreshed.email)) {
+        setPortalMode('admin');
+        setAuthReady(true);
       } else {
+        setPortalMode('labour');
         await bootstrapWorkerProfile(refreshed);
       }
       return true;
@@ -357,6 +386,19 @@ function WorkforceAppInner() {
     );
   }
 
+  if (APP_FLAVOR === 'labour' && isAdmin && portalMode === 'admin') {
+    return (
+      <AdminShell
+        user={user}
+        lang={lang}
+        onToggleLang={handleToggleLang}
+        onLogout={handleLogout}
+        onSwitchToSupervisorView={() => setPortalMode('supervisor')}
+        onSwitchToWorkerView={() => setPortalMode('labour')}
+      />
+    );
+  }
+
   if (APP_FLAVOR === 'supervisor' || (isAdmin && portalMode === 'supervisor')) {
     return (
       <SupervisorShell
@@ -364,6 +406,9 @@ function WorkforceAppInner() {
         lang={lang}
         onToggleLang={handleToggleLang}
         onLogout={handleLogout}
+        onSwitchToAdminView={
+          APP_FLAVOR === 'labour' && isAdmin ? () => setPortalMode('admin') : undefined
+        }
         onSwitchToWorkerView={
           APP_FLAVOR === 'labour' ? () => setPortalMode('labour') : undefined
         }
@@ -849,12 +894,12 @@ function WorkforceAppInner() {
             type="button"
             onClick={() => {
               setDrawerOpen(false);
-              setPortalMode('supervisor');
+              setPortalMode('admin');
             }}
-            className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-semibold text-[#0F1B2D] bg-amber-50 hover:bg-amber-100 cursor-pointer"
+            className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-semibold text-white bg-[#0F1B2D] hover:bg-[#1B2D47] cursor-pointer"
           >
-            <ShieldAlert className="w-4 h-4 text-amber-700" />
-            <span>{lang === 'hi' ? 'सुपरवाइजर व एडमिन डेस्क' : 'Admin & Supervisor Desk'}</span>
+            <ShieldAlert className="w-4 h-4 text-amber-400" />
+            <span>{lang === 'hi' ? 'एडमिन कमांड सेंटर' : 'Admin Command Center'}</span>
           </button>
         ) : null}
         <button

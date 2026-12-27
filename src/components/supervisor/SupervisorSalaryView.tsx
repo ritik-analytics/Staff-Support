@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Receipt, Send } from 'lucide-react';
+import { Download, Receipt, Send } from 'lucide-react';
 import type { AttendanceRecord, Lang, SalarySlip, WorkerProfile, WorkerRequest } from '../../types';
 import { formatINR, SectionHeader, StatusText } from '../ui/Primitives';
 
@@ -32,6 +32,7 @@ export function SupervisorSalaryView({
   requests,
   salarySlips,
   onPublishSlip,
+  onExportCsv,
 }: {
   lang: Lang;
   workers: WorkerProfile[];
@@ -55,6 +56,7 @@ export function SupervisorSalaryView({
     paymentDate: string;
     paymentReference: string;
   }) => Promise<void>;
+  onExportCsv?: () => void;
 }) {
   const [selectedUid, setSelectedUid] = useState(workers[0]?.ownerId || '');
   const [monthKey, setMonthKey] = useState(() => new Date().toISOString().slice(0, 7));
@@ -162,6 +164,18 @@ export function SupervisorSalaryView({
           lang === 'hi'
             ? 'हाजिरी व एडवांस से स्वतः गणना होकर लेबर के SVR Labour ऐप में तुरंत दिखेगी'
             : 'Auto-calculates from live attendance & approved advances and publishes straight to SVR Labour'
+        }
+        action={
+          onExportCsv ? (
+            <button
+              type="button"
+              onClick={onExportCsv}
+              className="min-h-[40px] px-3.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{lang === 'hi' ? 'पेरोल CSV' : 'Export Payroll CSV'}</span>
+            </button>
+          ) : undefined
         }
       />
 

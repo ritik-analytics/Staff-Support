@@ -11,7 +11,7 @@ import type {
 } from '../../types';
 import { formatINR, SectionHeader, StatusText } from '../ui/Primitives';
 
-type QueueFilter = 'pending' | 'urgent' | 'leave' | 'advance' | 'complaints' | 'history';
+type QueueFilter = 'pending' | 'escalated' | 'urgent' | 'leave' | 'advance' | 'complaints' | 'history';
 
 export function SupervisorApprovalsView({
   lang,
@@ -66,8 +66,18 @@ export function SupervisorApprovalsView({
     [complaints]
   );
 
+  const escalatedRequests = useMemo(
+    () =>
+      activeRequests.filter((r) => {
+        const hrs = (Date.now() - getMillis(r.createdAt)) / 3600000;
+        return r.status === 'escalated' || (r.slaHours > 0 && hrs >= r.slaHours);
+      }),
+    [activeRequests]
+  );
+
   const displayedRequests = useMemo(() => {
     if (filter === 'pending') return activeRequests;
+    if (filter === 'escalated') return escalatedRequests;
     if (filter === 'urgent') return activeRequests.filter((r) => r.requestType === 'urgent_money');
     if (filter === 'leave') return activeRequests.filter((r) => r.requestType === 'leave');
     if (filter === 'advance') return activeRequests.filter((r) => r.requestType === 'advance');
@@ -75,7 +85,7 @@ export function SupervisorApprovalsView({
       return queueRequests.filter((r) => !['pending', 'escalated'].includes(r.status));
     }
     return [];
-  }, [filter, activeRequests, queueRequests]);
+  }, [filter, activeRequests, escalatedRequests, queueRequests]);
 
   const getTeamLeaveUsage = (worker: WorkerProfile | undefined, req: WorkerRequest) => {
     const teamId = worker?.teamId || req.teamId || 'team_fab_alpha';
@@ -122,6 +132,7 @@ export function SupervisorApprovalsView({
 
   const tabs: Array<{ id: QueueFilter; label: string; count?: number }> = [
     { id: 'pending', label: lang === 'hi' ? 'लंबित' : 'Pending', count: activeRequests.length },
+    { id: 'escalated', label: lang === 'hi' ? 'SLA / एस्केलेटेड' : 'Escalated / SLA', count: escalatedRequests.length },
     {
       id: 'urgent',
       label: lang === 'hi' ? 'तत्काल पैसे' : 'Urgent ₹',

@@ -56,12 +56,14 @@ export function SupervisorShell({
   lang,
   onToggleLang,
   onLogout,
+  onSwitchToAdminView,
   onSwitchToWorkerView,
 }: {
   user: User;
   lang: Lang;
   onToggleLang: () => void;
   onLogout: () => Promise<void>;
+  onSwitchToAdminView?: () => void;
   onSwitchToWorkerView?: () => void;
 }) {
   const isAdmin = isAdminEmail(user.email);
@@ -512,6 +514,19 @@ export function SupervisorShell({
       </nav>
 
       <div className="p-3 border-t border-slate-100 space-y-1.5">
+        {onSwitchToAdminView ? (
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerOpen(false);
+              onSwitchToAdminView();
+            }}
+            className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-semibold text-white bg-[#0F1B2D] hover:bg-[#1B2D47] cursor-pointer"
+          >
+            <ShieldAlert className="w-4 h-4 text-amber-400" />
+            <span>{lang === 'hi' ? 'एडमिन कमांड सेंटर' : 'Admin Command Center'}</span>
+          </button>
+        ) : null}
         {onSwitchToWorkerView ? (
           <button
             type="button"

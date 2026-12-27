@@ -2,6 +2,8 @@ export type Lang = 'hi' | 'en';
 
 export type AppFlavor = 'labour' | 'supervisor';
 
+export type PortalMode = 'labour' | 'supervisor' | 'admin';
+
 export type ModuleId =
   | 'home'
   | 'profile'
@@ -26,6 +28,16 @@ export type SupervisorModuleId =
   | 'sup_crew'
   | 'sup_salary'
   | 'sup_admin';
+
+export type AdminModuleId =
+  | 'admin_overview'
+  | 'admin_attendance'
+  | 'admin_approvals'
+  | 'admin_safety'
+  | 'admin_crew'
+  | 'admin_salary'
+  | 'admin_supervisors'
+  | 'admin_confidential';
 
 export type RequestType =
   | 'advance'
