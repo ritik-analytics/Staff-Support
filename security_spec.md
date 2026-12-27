@@ -1,25 +1,27 @@
-# SVR Engineering – Labour Support App: Security Specification
+# SVR Engineering – Labour & Supervisor Apps: Security Specification
 
 ## 1. Data Invariants
-1. **Strict Worker PII Isolation**: Each worker document at `/workers/{workerId}` (containing mobile, address, bank details, DOB, father's name, emergency contact) is readable only by the owning authenticated verified user (`request.auth.uid == workerId && request.auth.token.email_verified == true`) or a verified admin.
-2. **Supervisor-Only Attendance & Read-Only Salary**: Workers cannot update or delete records in `/workers/{workerId}/attendance/{recordId}` or `/workers/{workerId}/salarySlips/{slipId}`. Only admins (or one-time starter `seed_*` creation while `sampleSeeded == false`) can create initial records.
-3. **Immutable Ownership & Server Timestamps**: `ownerId` and `createdAt` are immutable across updates. All `createdAt` on create and `updatedAt` on update must strictly equal `request.time`.
-4. **Urgent Money Policy Enforcement**: Any `WorkerRequest` with `requestType == 'urgent_money'` must have `1000 <= amount <= 2000` and `slaHours == 1`.
-5. **Confidential Complaint Isolation**: Complaints in `/confidentialComplaints/{complaintId}` always enforce `hideIdentityFromSupervisor == true`, `routedTo == 'authorized_company_officer'`, `trackingCode` prefixed `CONF-`, and are readable exclusively by the submitting worker (`resource.data.ownerId == request.auth.uid`) or a verified admin.
-6. **Terminal State Locking**: Requests in terminal statuses (`approved`, `rejected`, `confirmed`, `resolved`, `cancelled`) cannot be updated by non-admin users.
-7. **Strict Key Allowlists & Size Bounds**: Every `create` uses `hasAll` + `hasOnly`, every `update` action branch uses `affectedKeys().hasOnly(...)`, every string checks `.size() <= MAX`, and every single-document operation validates `isValidId()`.
-8. **No Blanket List Reads**: Every `allow list` verifies ownership via `resource.data.ownerId == request.auth.uid` or bound parent `{workerId}`.
+1. **Strict Multi-Tier RBAC (Worker / Site Supervisor / Admin)**:
+   - Workers (`isOwner(workerId)`) access only their own profile and records.
+   - Supervisors (`isSupervisorForSite(siteId)`) are strictly verified via `/supervisors/{lowercaseVerifiedEmail}` with `status == 'active'` and `assignedSiteId == siteId`. They can NEVER view or mutate workers or subcollections belonging to any other site.
+   - Admin (`isAdmin()`) manages supervisor assignments (`/supervisors/*`) and oversees confidential complaints.
+2. **Supervisor-Only Attendance & Salary Generation**: Workers cannot modify attendance or salary slips. Only an assigned active Site Supervisor (for that worker's `siteId`) or Admin can punch daily attendance (`AttendanceRecord`) or publish monthly salary slips (`SalarySlip`).
+3. **Confidential Complaint Firewall**: `/confidentialComplaints/{complaintId}` MUST NEVER be readable, listable, or writable by any supervisor—access is restricted exclusively to the submitting worker (`ownerId == request.auth.uid`) or verified Admin (`isAdmin()`).
+4. **Immutable Ownership & Server Timestamps**: `ownerId` and `createdAt` remain immutable after creation; `createdAt == request.time` on create and `updatedAt == request.time` on update.
+5. **Urgent Money Policy & 1-of-10 Leave Enforcement**: `urgent_money` requests enforce `1000 <= amount <= 2000` and `slaHours == 1`. `/teamLeaves/{slotId}` enforces `approvedCount <= maxAllowed` so normal leaves never exceed the 1-per-10 team cap.
+6. **Supervisor Self-Promotion Lock**: Non-admins can NEVER create, update, or delete `/supervisors/*` records, blocking privilege escalation or site-reassignment attacks.
+7. **Pre-Onboarded Site Roster Integrity**: `/siteRoster/{inviteEmail}` entries can only be created by Admin or an active Supervisor for their own `assignedSiteId`. Workers can only claim their own lowercase email entry (`claimedByUid == request.auth.uid`) once (`existing().claimedByUid == ''`).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
-1. **Identity Spoofing on Profile Create**: Worker A attempts to create `/workers/workerB` with `ownerId: "workerB"`. -> **Expected: PERMISSION_DENIED**
-2. **Shadow Field Injection (Privilege Escalation)**: Worker creates a request with extra field `isAdmin: true` or `autoApproved: true`. -> **Expected: PERMISSION_DENIED**
-3. **Email Spoofing**: Caller presents `email: "rk9407910@gmail.com"` with `email_verified: false`. -> **Expected: PERMISSION_DENIED**
-4. **Attendance Punch Bypass**: Worker attempts to `create` `/workers/{uid}/attendance/2026-12-26` (non-seed ID) or `update` existing attendance record to change `otHours` from `2` to `10`. -> **Expected: PERMISSION_DENIED**
-5. **Salary Tampering**: Worker attempts to `update` `/workers/{uid}/salarySlips/2026-11` to set `netPayable: 99999`. -> **Expected: PERMISSION_DENIED**
-6. **Urgent Money Limit Breach**: Worker creates `urgent_money` request with `amount: 5000` (above ₹2,000 cap) or `amount: 500` (below ₹1,000 min). -> **Expected: PERMISSION_DENIED**
-7. **Confidential Identity Exposure Attempt**: Worker creates `confidentialComplaints` document with `hideIdentityFromSupervisor: false` or `routedTo: "site_supervisor"`. -> **Expected: PERMISSION_DENIED**
-8. **Cross-Worker Confidential Complaint Read**: Worker B tries to `get` or `list` Worker A's `/confidentialComplaints/{id}`. -> **Expected: PERMISSION_DENIED**
-9. **Client Timestamp Forgery**: Worker creates a request with client-supplied `createdAt: "2020-01-01T00:00:00Z"` instead of `serverTimestamp()`. -> **Expected: PERMISSION_DENIED**
-10. **Terminal State Re-opening**: Worker tries to `update` a `WorkerRequest` whose existing status is `rejected` back to `pending`. -> **Expected: PERMISSION_DENIED**
-11. **Value Poisoning on Update**: Worker updates `reason` with a 5,000-character string or non-string boolean when only `otpConfirmed` is allowed. -> **Expected: PERMISSION_DENIED**
-12. **ID Poisoning**: Worker attempts to create `/workers/{uid}/requests/<150-char-invalid-id$!>` to exploit document path sizing. -> **Expected: PERMISSION_DENIED**
+1. **Cross-Site Worker Snooping**: Supervisor assigned to `site_a` attempts to `get` or `list` `/workers/workerB` where `siteId == 'site_b'`. -> **Expected: PERMISSION_DENIED**
+2. **Supervisor Confidential Complaint Breach**: Active Supervisor attempts to `get` or `list` `/confidentialComplaints/{id}`. -> **Expected: PERMISSION_DENIED**
+3. **Supervisor Self-Assignment Escalation**: Worker or Supervisor attempts to create/update `/supervisors/hacker@example.com` with `assignedSiteId: 'site_b'`. -> **Expected: PERMISSION_DENIED**
+4. **Shadow Field Injection**: Supervisor or Worker sends extra field `isAdmin: true` in `WorkerRequest` or `SupervisorAssignment`. -> **Expected: PERMISSION_DENIED**
+5. **Unverified Email Admin/Supervisor Spoofing**: Account with `email_verified: false` matching a supervisor/admin email attempts read/write. -> **Expected: PERMISSION_DENIED**
+6. **Worker Attendance Punch Bypass**: Worker attempts to create/update `/workers/{uid}/attendance/att_2026_12_27`. -> **Expected: PERMISSION_DENIED**
+7. **Worker Salary Slip Tampering**: Worker attempts to create/update `/workers/{uid}/salarySlips/2026-12`. -> **Expected: PERMISSION_DENIED**
+8. **Cross-Site Attendance Write**: Supervisor of `site_a` attempts to punch attendance under `/workers/workerAtSiteB/attendance/att_2026_12_27`. -> **Expected: PERMISSION_DENIED**
+9. **Team Leave Cap Overflow**: Supervisor attempts to write `/teamLeaves/{slotId}` with `approvedCount: 2` and `maxAllowed: 1`. -> **Expected: PERMISSION_DENIED**
+10. **Roster Hijack**: Worker tries to claim someone else's `/siteRoster/other@example.com` entry or overwrite `dailyWage`. -> **Expected: PERMISSION_DENIED**
+11. **Terminal State Reopening by Worker**: Worker attempts to revert `rejected` request back to `pending`. -> **Expected: PERMISSION_DENIED**
+12. **Document ID Poisoning**: Caller attempts create with malformed 150-char document ID containing `$!`. -> **Expected: PERMISSION_DENIED**

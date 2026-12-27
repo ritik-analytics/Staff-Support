@@ -27,6 +27,7 @@ import {
   LogOut,
   Menu,
   MessageSquareWarning,
+  ShieldAlert,
   User as UserIcon,
   Wallet,
   X,
@@ -41,18 +42,21 @@ import {
   createWorkerRequest,
   ensureWorkerProfile,
   escalateWorkerRequest,
-  loadWorkspaceData,
   markNotificationRead,
   seedStarterSiteData,
+  subscribeWorkerWorkspace,
   updatePreferredLang,
 } from './lib/dataService';
+import { isAdminEmail } from './lib/supervisorService';
 import { APP_TEXT, getModuleLabel } from './lib/i18n';
 import type {
+  AppFlavor,
   AttendanceRecord,
   ConfidentialComplaint,
   Lang,
   ModuleId,
   SalarySlip,
+  TeamLeaveSlot,
   WorkerComplaint,
   WorkerNotification,
   WorkerProfile,
@@ -60,6 +64,7 @@ import type {
 } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen, VerifyEmailScreen } from './components/LoginScreen';
+import { SupervisorShell } from './components/supervisor/SupervisorShell';
 import { ToastNotice } from './components/ui/Primitives';
 import { HomeView } from './components/views/HomeView';
 import { ProfileView } from './components/views/ProfileView';
@@ -77,6 +82,9 @@ import {
   RoomView,
   SiteInfoView,
 } from './components/views/MoreModulesViews';
+
+const APP_FLAVOR: AppFlavor =
+  import.meta.env.VITE_APP_FLAVOR === 'supervisor' ? 'supervisor' : 'labour';
 
 const NAV_GROUPS: Array<{
   titleEn: string;
@@ -124,9 +132,10 @@ const NAV_GROUPS: Array<{
   },
 ];
 
-function LabourAppInner() {
+function WorkforceAppInner() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [portalMode, setPortalMode] = useState<AppFlavor>(APP_FLAVOR);
   const [profile, setProfile] = useState<WorkerProfile | null>(null);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [salarySlips, setSalarySlips] = useState<SalarySlip[]>([]);
@@ -134,12 +143,19 @@ function LabourAppInner() {
   const [complaints, setComplaints] = useState<WorkerComplaint[]>([]);
   const [confidentialComplaints, setConfidentialComplaints] = useState<ConfidentialComplaint[]>([]);
   const [notifications, setNotifications] = useState<WorkerNotification[]>([]);
+  const [teamLeaves, setTeamLeaves] = useState<TeamLeaveSlot[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [activeModule, setActiveModule] = useState<ModuleId>('home');
   const [lang, setLang] = useState<Lang>('hi');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notice, setNotice] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
+
+  useEffect(() => {
+    if (APP_FLAVOR === 'supervisor') {
+      document.title = 'SVR Supervisor – Site Sync Portal';
+    }
+  }, []);
 
   const showNotice = useCallback((text: string, tone: 'success' | 'error' = 'success') => {
     setNotice({ text, tone });
@@ -148,31 +164,17 @@ function LabourAppInner() {
     }, 3500);
   }, []);
 
-  const refreshData = useCallback(async (uid: string) => {
-    const data = await loadWorkspaceData(uid);
-    setAttendance(data.attendance);
-    setSalarySlips(data.salarySlips);
-    setRequests(data.requests);
-    setComplaints(data.complaints);
-    setConfidentialComplaints(data.confidentialComplaints);
-    setNotifications(data.notifications);
+  const bootstrapWorkerProfile = useCallback(async (activeUser: User) => {
+    setLoadingData(true);
+    try {
+      const p = await ensureWorkerProfile(activeUser);
+      setProfile(p);
+      setLang(p.preferredLang || 'hi');
+    } finally {
+      setLoadingData(false);
+      setAuthReady(true);
+    }
   }, []);
-
-  const loadUserWorkspace = useCallback(
-    async (activeUser: User) => {
-      setLoadingData(true);
-      try {
-        const p = await ensureWorkerProfile(activeUser);
-        setProfile(p);
-        setLang(p.preferredLang || 'hi');
-        await refreshData(activeUser.uid);
-      } finally {
-        setLoadingData(false);
-        setAuthReady(true);
-      }
-    },
-    [refreshData]
-  );
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
@@ -185,6 +187,8 @@ function LabourAppInner() {
         setComplaints([]);
         setConfidentialComplaints([]);
         setNotifications([]);
+        setTeamLeaves([]);
+        setPortalMode(APP_FLAVOR);
         setAuthReady(true);
         return;
       }
@@ -194,15 +198,49 @@ function LabourAppInner() {
         setAuthReady(true);
         return;
       }
-      await loadUserWorkspace(nextUser);
+      if (APP_FLAVOR === 'supervisor') {
+        setPortalMode('supervisor');
+        setLoadingData(false);
+        setAuthReady(true);
+        return;
+      }
+      await bootstrapWorkerProfile(nextUser);
     });
     return unsub;
-  }, [loadUserWorkspace]);
+  }, [bootstrapWorkerProfile]);
+
+  const activeWorkerUid =
+    APP_FLAVOR === 'labour' &&
+    portalMode === 'labour' &&
+    user?.emailVerified &&
+    profile?.ownerId
+      ? user.uid
+      : '';
+  const activeWorkerTeamId = profile?.teamId || '';
+
+  useEffect(() => {
+    if (!activeWorkerUid) return;
+    return subscribeWorkerWorkspace(activeWorkerUid, activeWorkerTeamId, {
+      onProfile: (nextProfile) => {
+        setProfile(nextProfile);
+        if (nextProfile.preferredLang) {
+          setLang(nextProfile.preferredLang);
+        }
+      },
+      onAttendance: setAttendance,
+      onSalarySlips: setSalarySlips,
+      onRequests: setRequests,
+      onComplaints: setComplaints,
+      onConfidentialComplaints: setConfidentialComplaints,
+      onNotifications: setNotifications,
+      onTeamLeaves: setTeamLeaves,
+    });
+  }, [activeWorkerUid, activeWorkerTeamId]);
 
   const handleToggleLang = async () => {
     const next: Lang = lang === 'hi' ? 'en' : 'hi';
     setLang(next);
-    if (user && profile) {
+    if (user && profile && portalMode === 'labour') {
       await updatePreferredLang(user.uid, next);
       setProfile({ ...profile, preferredLang: next });
     }
@@ -237,7 +275,12 @@ function LabourAppInner() {
     if (refreshed && refreshed.emailVerified) {
       await refreshed.getIdToken(true);
       setUser(refreshed);
-      await loadUserWorkspace(refreshed);
+      if (APP_FLAVOR === 'supervisor') {
+        setPortalMode('supervisor');
+        setAuthReady(true);
+      } else {
+        await bootstrapWorkerProfile(refreshed);
+      }
       return true;
     }
     return false;
@@ -260,7 +303,6 @@ function LabourAppInner() {
     try {
       await seedStarterSiteData(profile);
       setProfile({ ...profile, sampleSeeded: true });
-      await refreshData(profile.ownerId);
       showNotice(APP_TEXT[lang].sampleLoaded, 'success');
     } catch (e) {
       showNotice(`${APP_TEXT[lang].errorPrefix} ${e instanceof Error ? e.message : 'Error'}`, 'error');
@@ -277,6 +319,7 @@ function LabourAppInner() {
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const t = APP_TEXT[lang];
+  const isAdmin = isAdminEmail(user?.email);
 
   if (!authReady) {
     return (
@@ -290,6 +333,7 @@ function LabourAppInner() {
     return (
       <LoginScreen
         lang={lang}
+        flavor={APP_FLAVOR}
         onToggleLang={handleToggleLang}
         onGoogleSignIn={handleGoogleSignIn}
         onEmailSignIn={handleEmailSignIn}
@@ -303,11 +347,26 @@ function LabourAppInner() {
     return (
       <VerifyEmailScreen
         lang={lang}
+        flavor={APP_FLAVOR}
         email={user.email || ''}
         onToggleLang={handleToggleLang}
         onCheckVerified={handleCheckVerified}
         onResend={handleResendVerification}
         onLogout={handleLogout}
+      />
+    );
+  }
+
+  if (APP_FLAVOR === 'supervisor' || (isAdmin && portalMode === 'supervisor')) {
+    return (
+      <SupervisorShell
+        user={user}
+        lang={lang}
+        onToggleLang={handleToggleLang}
+        onLogout={handleLogout}
+        onSwitchToWorkerView={
+          APP_FLAVOR === 'labour' ? () => setPortalMode('labour') : undefined
+        }
       />
     );
   }
@@ -320,10 +379,9 @@ function LabourAppInner() {
     );
   }
 
-  const runAndRefresh = async (fn: () => Promise<unknown>, successMsg?: string) => {
+  const runAction = async (fn: () => Promise<unknown>, successMsg?: string) => {
     try {
       await fn();
-      await refreshData(user.uid);
       showNotice(successMsg || t.requestSent, 'success');
     } catch (e) {
       showNotice(
@@ -357,9 +415,12 @@ function LabourAppInner() {
             profile={profile}
             requests={requests}
             onSubmitEditRequest={(field, reason) =>
-              runAndRefresh(() =>
+              runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
+                  siteId: profile.siteId,
+                  workerName: profile.fullName,
+                  teamId: profile.teamId,
                   requestType: 'profile_edit',
                   title: `Profile Edit: ${field}`,
                   category: field,
@@ -377,9 +438,12 @@ function LabourAppInner() {
             attendance={attendance}
             requests={requests}
             onSubmitCorrection={(date, reason) =>
-              runAndRefresh(() =>
+              runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
+                  siteId: profile.siteId,
+                  workerName: profile.fullName,
+                  teamId: profile.teamId,
                   requestType: 'attendance_correction',
                   title: `Attendance Correction (${date})`,
                   category: 'attendance_correction',
@@ -400,9 +464,12 @@ function LabourAppInner() {
             salarySlips={salarySlips}
             requests={requests}
             onSubmitDispute={(monthLabel, reason) =>
-              runAndRefresh(() =>
+              runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
+                  siteId: profile.siteId,
+                  workerName: profile.fullName,
+                  teamId: profile.teamId,
                   requestType: 'salary_dispute',
                   title: `Salary Dispute: ${monthLabel}`,
                   category: monthLabel,
@@ -420,9 +487,12 @@ function LabourAppInner() {
             lang={lang}
             requests={requests}
             onCreateAdvance={(amount, reason) =>
-              runAndRefresh(() =>
+              runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
+                  siteId: profile.siteId,
+                  workerName: profile.fullName,
+                  teamId: profile.teamId,
                   requestType: 'advance',
                   title: `Salary Advance`,
                   category: 'advance',
@@ -434,10 +504,16 @@ function LabourAppInner() {
             }
             onCreateUrgent={async () => {}}
             onCancel={(id) =>
-              runAndRefresh(() => cancelPendingRequest(user.uid, id), lang === 'hi' ? 'आवेदन रद्द हुआ।' : 'Request cancelled.')
+              runAction(
+                () => cancelPendingRequest(user.uid, id),
+                lang === 'hi' ? 'आवेदन रद्द हुआ।' : 'Request cancelled.'
+              )
             }
             onEscalate={(id, note) =>
-              runAndRefresh(() => escalateWorkerRequest(user.uid, id, note), lang === 'hi' ? 'एडमिन को भेजा गया।' : 'Escalated to Admin.')
+              runAction(
+                () => escalateWorkerRequest(user.uid, id, note),
+                lang === 'hi' ? 'एडमिन को भेजा गया।' : 'Escalated to Admin.'
+              )
             }
           />
         );
@@ -449,9 +525,12 @@ function LabourAppInner() {
             requests={requests}
             onCreateAdvance={async () => {}}
             onCreateUrgent={(amount, category, reason) =>
-              runAndRefresh(() =>
+              runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
+                  siteId: profile.siteId,
+                  workerName: profile.fullName,
+                  teamId: profile.teamId,
                   requestType: 'urgent_money',
                   title: `Urgent Money (${category.replaceAll('_', ' ')})`,
                   category,
@@ -463,10 +542,16 @@ function LabourAppInner() {
               )
             }
             onCancel={(id) =>
-              runAndRefresh(() => cancelPendingRequest(user.uid, id), lang === 'hi' ? 'आवेदन रद्द हुआ।' : 'Request cancelled.')
+              runAction(
+                () => cancelPendingRequest(user.uid, id),
+                lang === 'hi' ? 'आवेदन रद्द हुआ।' : 'Request cancelled.'
+              )
             }
             onEscalate={(id, note) =>
-              runAndRefresh(() => escalateWorkerRequest(user.uid, id, note), lang === 'hi' ? 'एडमिन को एस्केलेट किया गया।' : 'Escalated to Admin.')
+              runAction(
+                () => escalateWorkerRequest(user.uid, id, note),
+                lang === 'hi' ? 'एडमिन को एस्केलेट किया गया।' : 'Escalated to Admin.'
+              )
             }
           />
         );
@@ -476,10 +561,14 @@ function LabourAppInner() {
             lang={lang}
             profile={profile}
             requests={requests}
+            teamLeaves={teamLeaves}
             onSubmitLeave={(date, duration, isEmergency, reason) =>
-              runAndRefresh(() =>
+              runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
+                  siteId: profile.siteId,
+                  workerName: profile.fullName,
+                  teamId: profile.teamId,
                   requestType: 'leave',
                   title: isEmergency ? 'Emergency Leave' : 'Leave Request',
                   category: isEmergency ? 'emergency_leave' : 'normal_leave',
@@ -492,7 +581,10 @@ function LabourAppInner() {
               )
             }
             onCancel={(id) =>
-              runAndRefresh(() => cancelPendingRequest(user.uid, id), lang === 'hi' ? 'छुट्टी आवेदन रद्द हुआ।' : 'Leave request cancelled.')
+              runAction(
+                () => cancelPendingRequest(user.uid, id),
+                lang === 'hi' ? 'छुट्टी आवेदन रद्द हुआ।' : 'Leave request cancelled.'
+              )
             }
           />
         );
@@ -502,9 +594,12 @@ function LabourAppInner() {
             lang={lang}
             requests={requests}
             onCreateSafetyRequest={(itemKey, itemLabel, qty, reason) =>
-              runAndRefresh(() =>
+              runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
+                  siteId: profile.siteId,
+                  workerName: profile.fullName,
+                  teamId: profile.teamId,
                   requestType: 'safety_ppe',
                   title: itemLabel,
                   category: itemKey,
@@ -516,13 +611,13 @@ function LabourAppInner() {
               )
             }
             onConfirmOtp={(id) =>
-              runAndRefresh(
+              runAction(
                 () => confirmSafetyOtp(user.uid, id),
                 lang === 'hi' ? 'OTP से प्राप्ति पुष्टि हो गई!' : 'Equipment receipt confirmed via OTP!'
               )
             }
             onReportNotReceived={(id) =>
-              runAndRefresh(
+              runAction(
                 () =>
                   escalateWorkerRequest(
                     user.uid,
@@ -541,13 +636,19 @@ function LabourAppInner() {
             complaints={complaints}
             confidentialComplaints={confidentialComplaints}
             onCreateGeneral={(payload) =>
-              runAndRefresh(
-                () => createGeneralComplaint({ ownerId: user.uid, ...payload }),
+              runAction(
+                () =>
+                  createGeneralComplaint({
+                    ownerId: user.uid,
+                    siteId: profile.siteId,
+                    workerName: profile.fullName,
+                    ...payload,
+                  }),
                 lang === 'hi' ? 'शिकायत दर्ज हुई।' : 'Complaint submitted.'
               )
             }
             onCreateConfidential={(payload) =>
-              runAndRefresh(
+              runAction(
                 () => createConfidentialComplaint({ ownerId: user.uid, ...payload }),
                 lang === 'hi'
                   ? 'गोपनीय शिकायत सीधे अधिकृत कंपनी अधिकारी को भेजी गई।'
@@ -563,9 +664,12 @@ function LabourAppInner() {
             profile={profile}
             requests={requests}
             onCreateMedical={(type, reason, attachment) =>
-              runAndRefresh(() =>
+              runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
+                  siteId: profile.siteId,
+                  workerName: profile.fullName,
+                  teamId: profile.teamId,
                   requestType: 'medical_emergency',
                   title: type,
                   category: type,
@@ -585,9 +689,12 @@ function LabourAppInner() {
             profile={profile}
             requests={requests}
             onCreateRoomTicket={(cat, reason) =>
-              runAndRefresh(() =>
+              runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
+                  siteId: profile.siteId,
+                  workerName: profile.fullName,
+                  teamId: profile.teamId,
                   requestType: 'room_facility',
                   title: cat,
                   category: cat,
@@ -604,9 +711,12 @@ function LabourAppInner() {
             lang={lang}
             profile={profile}
             onTransferRequest={(reason) =>
-              runAndRefresh(() =>
+              runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
+                  siteId: profile.siteId,
+                  workerName: profile.fullName,
+                  teamId: profile.teamId,
                   requestType: 'site_transfer',
                   title: 'Site Transfer Request',
                   category: profile.siteId,
@@ -623,7 +733,10 @@ function LabourAppInner() {
             lang={lang}
             notifications={notifications}
             onMarkRead={(id) =>
-              runAndRefresh(() => markNotificationRead(user.uid, id), lang === 'hi' ? 'पठित चिह्नित।' : 'Marked as read.')
+              runAction(
+                () => markNotificationRead(user.uid, id),
+                lang === 'hi' ? 'पठित चिह्नित।' : 'Marked as read.'
+              )
             }
           />
         );
@@ -633,9 +746,12 @@ function LabourAppInner() {
             lang={lang}
             profile={profile}
             onDocCorrection={(reason) =>
-              runAndRefresh(() =>
+              runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
+                  siteId: profile.siteId,
+                  workerName: profile.fullName,
+                  teamId: profile.teamId,
                   requestType: 'document_correction',
                   title: 'Document Correction Request',
                   category: 'documents',
@@ -652,9 +768,12 @@ function LabourAppInner() {
             lang={lang}
             onToggleLang={handleToggleLang}
             onSubmitTechIssue={(reason) =>
-              runAndRefresh(() =>
+              runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
+                  siteId: profile.siteId,
+                  workerName: profile.fullName,
+                  teamId: profile.teamId,
                   requestType: 'tech_support',
                   title: 'App Technical Issue',
                   category: 'tech_support',
@@ -725,6 +844,19 @@ function LabourAppInner() {
       </nav>
 
       <div className="p-3 border-t border-slate-100 space-y-1.5">
+        {isAdmin ? (
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerOpen(false);
+              setPortalMode('supervisor');
+            }}
+            className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-semibold text-[#0F1B2D] bg-amber-50 hover:bg-amber-100 cursor-pointer"
+          >
+            <ShieldAlert className="w-4 h-4 text-amber-700" />
+            <span>{lang === 'hi' ? 'सुपरवाइजर व एडमिन डेस्क' : 'Admin & Supervisor Desk'}</span>
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={handleToggleLang}
@@ -850,7 +982,7 @@ function LabourAppInner() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <LabourAppInner />
+      <WorkforceAppInner />
     </ErrorBoundary>
   );
 }

@@ -13,11 +13,22 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && 'email' in request.auth.token
+        && request.auth.token.email is string;
     }
 
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(id) {
+      return id is string && id.size() >= 5 && id.size() <= 128 && id.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function callerEmail() {
+      return request.auth.token.email.lower();
     }
 
     function incoming() {
@@ -34,9 +45,22 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerified() && (
-        request.auth.token.email == 'rk9407910@gmail.com' ||
+        callerEmail() == 'rk9407910@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
+    }
+
+    function isSupervisorForSite(siteId) {
+      return isVerified()
+        && isValidId(siteId)
+        && siteId.size() <= 64
+        && exists(/databases/$(database)/documents/supervisors/$(callerEmail()))
+        && get(/databases/$(database)/documents/supervisors/$(callerEmail())).data.status == 'active'
+        && get(/databases/$(database)/documents/supervisors/$(callerEmail())).data.assignedSiteId == siteId;
+    }
+
+    function workerSiteId(workerId) {
+      return get(/databases/$(database)/documents/workers/$(workerId)).data.siteId;
     }
 
     function isStr(val, minLen, maxLen) {
@@ -49,6 +73,64 @@ service cloud.firestore {
 
     function isSeedId(id) {
       return id.matches('^seed_[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Validation Blueprint: SupervisorAssignment
+    function isValidSupervisorAssignment(data, docEmail) {
+      return data.keys().hasAll([
+          'email', 'fullName', 'phone', 'assignedSiteId', 'assignedSiteName',
+          'status', 'assignedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'fullName', 'phone', 'assignedSiteId', 'assignedSiteName',
+          'status', 'assignedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidEmailId(data.email) && data.email == docEmail
+        && isStr(data.fullName, 2, 100)
+        && isStr(data.phone, 0, 20)
+        && isValidId(data.assignedSiteId) && data.assignedSiteId.size() <= 64
+        && isStr(data.assignedSiteName, 1, 120)
+        && data.status in ['active', 'revoked']
+        && isStr(data.assignedBy, 5, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: SiteRosterEntry
+    function isValidSiteRosterEntry(data, docEmail) {
+      return data.keys().hasAll([
+          'email', 'employeeCode', 'fullName', 'fatherName', 'mobile',
+          'designation', 'department', 'siteId', 'siteName', 'supervisorName',
+          'supervisorPhone', 'dailyWage', 'otRatePerHour', 'roomNumber', 'teamId',
+          'teamSize', 'leaveBalance', 'claimedByUid', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'email', 'employeeCode', 'fullName', 'fatherName', 'mobile',
+          'designation', 'department', 'siteId', 'siteName', 'supervisorName',
+          'supervisorPhone', 'dailyWage', 'otRatePerHour', 'roomNumber', 'teamId',
+          'teamSize', 'leaveBalance', 'claimedByUid', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidEmailId(data.email) && data.email == docEmail
+        && isStr(data.employeeCode, 3, 32) && data.employeeCode.matches('^[A-Z0-9\\-]+$')
+        && isStr(data.fullName, 2, 100)
+        && isStr(data.fatherName, 2, 100)
+        && isStr(data.mobile, 0, 20)
+        && isStr(data.designation, 1, 80)
+        && isStr(data.department, 1, 80)
+        && isValidId(data.siteId) && data.siteId.size() <= 64
+        && isStr(data.siteName, 1, 120)
+        && isStr(data.supervisorName, 1, 100)
+        && isStr(data.supervisorPhone, 0, 20)
+        && isNum(data.dailyWage, 0, 50000)
+        && isNum(data.otRatePerHour, 0, 5000)
+        && isStr(data.roomNumber, 0, 32)
+        && isValidId(data.teamId) && data.teamId.size() <= 64
+        && isNum(data.teamSize, 1, 200)
+        && isNum(data.leaveBalance, 0, 60)
+        && (data.claimedByUid == '' || isValidId(data.claimedByUid))
+        && isStr(data.createdBy, 5, 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     // Validation Blueprint: WorkerProfile
@@ -112,11 +194,12 @@ service cloud.firestore {
           'siteName', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'date', 'punchIn', 'punchOut', 'dutyHours', 'otHours',
+          'ownerId', 'siteId', 'date', 'punchIn', 'punchOut', 'dutyHours', 'otHours',
           'status', 'normalEarning', 'otEarning', 'grossEarning', 'punchedBy',
           'siteName', 'createdAt'
         ])
         && isValidId(data.ownerId) && data.ownerId == workerId
+        && (!('siteId' in data) || (isValidId(data.siteId) && data.siteId.size() <= 64))
         && isStr(data.date, 10, 10) && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && isStr(data.punchIn, 0, 20)
         && isStr(data.punchOut, 0, 20)
@@ -140,12 +223,13 @@ service cloud.firestore {
           'netPayable', 'paymentStatus', 'paymentDate', 'paymentReference', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'monthKey', 'monthLabel', 'presentDays', 'halfDays',
+          'ownerId', 'siteId', 'monthKey', 'monthLabel', 'presentDays', 'halfDays',
           'absentDays', 'totalWorkingHours', 'totalOtHours', 'baseSalary',
           'otAmount', 'grossSalary', 'advanceDeduction', 'otherDeductions',
           'netPayable', 'paymentStatus', 'paymentDate', 'paymentReference', 'createdAt'
         ])
         && isValidId(data.ownerId) && data.ownerId == workerId
+        && (!('siteId' in data) || (isValidId(data.siteId) && data.siteId.size() <= 64))
         && isStr(data.monthKey, 7, 7) && data.monthKey.matches('^\\d{4}-\\d{2}$')
         && isStr(data.monthLabel, 1, 40)
         && isNum(data.presentDays, 0, 31)
@@ -174,12 +258,15 @@ service cloud.firestore {
           'expectedDate', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'requestType', 'title', 'category', 'reason', 'amount',
-          'quantity', 'targetDate', 'leaveDuration', 'isEmergency', 'slaHours',
-          'otpCode', 'otpConfirmed', 'attachmentName', 'status', 'adminNote',
-          'expectedDate', 'createdAt', 'updatedAt'
+          'ownerId', 'siteId', 'workerName', 'teamId', 'requestType', 'title',
+          'category', 'reason', 'amount', 'quantity', 'targetDate', 'leaveDuration',
+          'isEmergency', 'slaHours', 'otpCode', 'otpConfirmed', 'attachmentName',
+          'status', 'adminNote', 'expectedDate', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId) && data.ownerId == workerId
+        && (!('siteId' in data) || (isValidId(data.siteId) && data.siteId.size() <= 64))
+        && (!('workerName' in data) || isStr(data.workerName, 0, 100))
+        && (!('teamId' in data) || (isStr(data.teamId, 0, 64)))
         && data.requestType in [
           'advance', 'urgent_money', 'leave', 'safety_ppe',
           'profile_edit', 'attendance_correction', 'salary_dispute',
@@ -213,10 +300,13 @@ service cloud.firestore {
           'evidenceName', 'slaHours', 'status', 'resolutionNote', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'trackingCode', 'category', 'description', 'evidenceType',
-          'evidenceName', 'slaHours', 'status', 'resolutionNote', 'createdAt', 'updatedAt'
+          'ownerId', 'siteId', 'workerName', 'trackingCode', 'category', 'description',
+          'evidenceType', 'evidenceName', 'slaHours', 'status', 'resolutionNote',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId) && data.ownerId == workerId
+        && (!('siteId' in data) || (isValidId(data.siteId) && data.siteId.size() <= 64))
+        && (!('workerName' in data) || isStr(data.workerName, 0, 100))
         && isStr(data.trackingCode, 4, 32) && data.trackingCode.matches('^[A-Z0-9\\-]+$')
         && isStr(data.category, 1, 64)
         && isStr(data.description, 5, 1000)
@@ -280,11 +370,13 @@ service cloud.firestore {
     // Validation Blueprint: TeamLeaveSlot
     function isValidTeamLeaveSlot(data) {
       return data.keys().hasAll(['teamId', 'date', 'approvedCount', 'maxAllowed', 'teamSize'])
-        && data.keys().hasOnly(['teamId', 'date', 'approvedCount', 'maxAllowed', 'teamSize'])
+        && data.keys().hasOnly(['siteId', 'teamId', 'date', 'approvedCount', 'maxAllowed', 'teamSize'])
+        && (!('siteId' in data) || (isValidId(data.siteId) && data.siteId.size() <= 64))
         && isValidId(data.teamId) && data.teamId.size() <= 64
         && isStr(data.date, 10, 10) && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
         && isNum(data.approvedCount, 0, 50)
-        && isNum(data.maxAllowed, 0, 50)
+        && isNum(data.maxAllowed, 1, 50)
+        && data.approvedCount <= data.maxAllowed
         && isNum(data.teamSize, 1, 200);
     }
 
@@ -294,10 +386,81 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
-    // Worker profile (PII strictly isolated)
+    // Admin-managed Supervisor Assignments (Admin writes, supervisor reads own assignment only)
+    match /supervisors/{supervisorEmail} {
+      allow get: if isValidEmailId(supervisorEmail) && (
+        isAdmin() ||
+        (isVerified() && callerEmail() == supervisorEmail)
+      );
+      allow list: if isAdmin() || (isVerified() && resource.data.email == callerEmail());
+
+      allow create: if isValidEmailId(supervisorEmail)
+        && isAdmin()
+        && isValidSupervisorAssignment(incoming(), supervisorEmail)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidEmailId(supervisorEmail)
+        && isAdmin()
+        && isValidSupervisorAssignment(incoming(), supervisorEmail)
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidEmailId(supervisorEmail) && isAdmin();
+    }
+
+    // Pre-registered Site Roster (Admin or assigned Site Supervisor creates; matching worker claims once)
+    match /siteRoster/{inviteEmail} {
+      allow get: if isValidEmailId(inviteEmail) && (
+        isAdmin() ||
+        (isVerified() && callerEmail() == inviteEmail) ||
+        isSupervisorForSite(existing().siteId)
+      );
+      allow list: if isAdmin()
+        || (isVerified() && resource.data.email == callerEmail())
+        || isSupervisorForSite(resource.data.siteId);
+
+      allow create: if isValidEmailId(inviteEmail)
+        && isValidSiteRosterEntry(incoming(), inviteEmail)
+        && incoming().claimedByUid == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (isAdmin() || isSupervisorForSite(incoming().siteId));
+
+      allow update: if isValidEmailId(inviteEmail)
+        && isValidSiteRosterEntry(incoming(), inviteEmail)
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isSupervisorForSite(existing().siteId) && isSupervisorForSite(incoming().siteId)) ||
+          (
+            isVerified() &&
+            callerEmail() == inviteEmail &&
+            existing().claimedByUid == '' &&
+            incoming().claimedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['claimedByUid', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidEmailId(inviteEmail) && (
+        isAdmin() ||
+        isSupervisorForSite(existing().siteId)
+      );
+    }
+
+    // Worker profile (PII strictly isolated to owner, assigned site supervisor, or admin)
     match /workers/{workerId} {
-      allow get: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
-      allow list: if isAdmin() || (isVerified() && resource.data.ownerId == request.auth.uid);
+      allow get: if isValidId(workerId) && (
+        isOwner(workerId) ||
+        isAdmin() ||
+        isSupervisorForSite(existing().siteId)
+      );
+      allow list: if isAdmin()
+        || (isVerified() && resource.data.ownerId == request.auth.uid)
+        || ('siteId' in resource.data && isSupervisorForSite(resource.data.siteId));
 
       allow create: if isValidId(workerId)
         && isOwner(workerId)
@@ -314,6 +477,12 @@ service cloud.firestore {
         && (
           isAdmin() ||
           (
+            isSupervisorForSite(existing().siteId) &&
+            incoming().siteId == existing().siteId &&
+            incoming().sampleSeeded == existing().sampleSeeded &&
+            incoming().preferredLang == existing().preferredLang
+          ) ||
+          (
             isOwner(workerId) &&
             (
               incoming().diff(existing()).affectedKeys().hasOnly(['preferredLang', 'updatedAt']) ||
@@ -326,15 +495,26 @@ service cloud.firestore {
 
       // Subcollection: Attendance (supervisor-punched, read-only for worker)
       match /attendance/{recordId} {
-        allow get: if isValidId(workerId) && isValidId(recordId) && (isOwner(workerId) || isAdmin());
-        allow list: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
+        allow get: if isValidId(workerId) && isValidId(recordId) && (
+          isOwner(workerId) ||
+          isAdmin() ||
+          isSupervisorForSite(workerSiteId(workerId))
+        );
+        allow list: if isValidId(workerId) && (
+          isOwner(workerId) ||
+          isAdmin() ||
+          isSupervisorForSite(workerSiteId(workerId))
+        );
 
         allow create: if isValidId(workerId)
           && isValidId(recordId)
           && isValidAttendance(incoming(), workerId)
+          && 'siteId' in incoming()
+          && incoming().siteId == workerSiteId(workerId)
           && incoming().createdAt == request.time
           && (
             isAdmin() ||
+            isSupervisorForSite(workerSiteId(workerId)) ||
             (
               isOwner(workerId) &&
               isSeedId(recordId) &&
@@ -343,20 +523,45 @@ service cloud.firestore {
             )
           );
 
-        allow update, delete: if isValidId(workerId) && isValidId(recordId) && isAdmin();
+        allow update: if isValidId(workerId)
+          && isValidId(recordId)
+          && isValidAttendance(incoming(), workerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && (
+            isAdmin() ||
+            (
+              isSupervisorForSite(workerSiteId(workerId)) &&
+              'siteId' in incoming() &&
+              incoming().siteId == workerSiteId(workerId)
+            )
+          );
+
+        allow delete: if isValidId(workerId) && isValidId(recordId) && isAdmin();
       }
 
-      // Subcollection: Salary Slips (read-only for worker)
+      // Subcollection: Salary Slips (generated by Supervisor/Admin, read-only for worker)
       match /salarySlips/{slipId} {
-        allow get: if isValidId(workerId) && isValidId(slipId) && (isOwner(workerId) || isAdmin());
-        allow list: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
+        allow get: if isValidId(workerId) && isValidId(slipId) && (
+          isOwner(workerId) ||
+          isAdmin() ||
+          isSupervisorForSite(workerSiteId(workerId))
+        );
+        allow list: if isValidId(workerId) && (
+          isOwner(workerId) ||
+          isAdmin() ||
+          isSupervisorForSite(workerSiteId(workerId))
+        );
 
         allow create: if isValidId(workerId)
           && isValidId(slipId)
           && isValidSalarySlip(incoming(), workerId)
+          && 'siteId' in incoming()
+          && incoming().siteId == workerSiteId(workerId)
           && incoming().createdAt == request.time
           && (
             isAdmin() ||
+            isSupervisorForSite(workerSiteId(workerId)) ||
             (
               isOwner(workerId) &&
               isSeedId(slipId) &&
@@ -365,21 +570,46 @@ service cloud.firestore {
             )
           );
 
-        allow update, delete: if isValidId(workerId) && isValidId(slipId) && isAdmin();
+        allow update: if isValidId(workerId)
+          && isValidId(slipId)
+          && isValidSalarySlip(incoming(), workerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && (
+            isAdmin() ||
+            (
+              isSupervisorForSite(workerSiteId(workerId)) &&
+              'siteId' in incoming() &&
+              incoming().siteId == workerSiteId(workerId)
+            )
+          );
+
+        allow delete: if isValidId(workerId) && isValidId(slipId) && isAdmin();
       }
 
       // Subcollection: Unified Worker Requests
       match /requests/{requestId} {
-        allow get: if isValidId(workerId) && isValidId(requestId) && (isOwner(workerId) || isAdmin());
-        allow list: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
+        allow get: if isValidId(workerId) && isValidId(requestId) && (
+          isOwner(workerId) ||
+          isAdmin() ||
+          isSupervisorForSite(workerSiteId(workerId))
+        );
+        allow list: if isValidId(workerId) && (
+          isOwner(workerId) ||
+          isAdmin() ||
+          isSupervisorForSite(workerSiteId(workerId))
+        );
 
         allow create: if isValidId(workerId)
           && isValidId(requestId)
           && isValidWorkerRequest(incoming(), workerId)
+          && 'siteId' in incoming()
+          && incoming().siteId == workerSiteId(workerId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && (
             isAdmin() ||
+            isSupervisorForSite(workerSiteId(workerId)) ||
             (
               isOwner(workerId) &&
               (
@@ -404,6 +634,11 @@ service cloud.firestore {
           && (
             isAdmin() ||
             (
+              isSupervisorForSite(workerSiteId(workerId)) &&
+              (!('siteId' in incoming()) || incoming().siteId == workerSiteId(workerId)) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'expectedDate', 'otpCode', 'siteId', 'updatedAt'])
+            ) ||
+            (
               isOwner(workerId) &&
               !(existing().status in ['approved', 'rejected', 'confirmed', 'resolved', 'cancelled']) &&
               (
@@ -419,12 +654,22 @@ service cloud.firestore {
 
       // Subcollection: General Complaints
       match /complaints/{complaintId} {
-        allow get: if isValidId(workerId) && isValidId(complaintId) && (isOwner(workerId) || isAdmin());
-        allow list: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
+        allow get: if isValidId(workerId) && isValidId(complaintId) && (
+          isOwner(workerId) ||
+          isAdmin() ||
+          isSupervisorForSite(workerSiteId(workerId))
+        );
+        allow list: if isValidId(workerId) && (
+          isOwner(workerId) ||
+          isAdmin() ||
+          isSupervisorForSite(workerSiteId(workerId))
+        );
 
         allow create: if isValidId(workerId)
           && isValidId(complaintId)
           && isValidWorkerComplaint(incoming(), workerId)
+          && 'siteId' in incoming()
+          && incoming().siteId == workerSiteId(workerId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && (isAdmin() || (isOwner(workerId) && incoming().status == 'open'));
@@ -439,6 +684,11 @@ service cloud.firestore {
           && (
             isAdmin() ||
             (
+              isSupervisorForSite(workerSiteId(workerId)) &&
+              (!('siteId' in incoming()) || incoming().siteId == workerSiteId(workerId)) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNote', 'siteId', 'updatedAt'])
+            ) ||
+            (
               isOwner(workerId) &&
               existing().status in ['open', 'in_review'] &&
               incoming().status == 'escalated' &&
@@ -451,8 +701,16 @@ service cloud.firestore {
 
       // Subcollection: Worker Notifications
       match /notifications/{notifId} {
-        allow get: if isValidId(workerId) && isValidId(notifId) && (isOwner(workerId) || isAdmin());
-        allow list: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
+        allow get: if isValidId(workerId) && isValidId(notifId) && (
+          isOwner(workerId) ||
+          isAdmin() ||
+          isSupervisorForSite(workerSiteId(workerId))
+        );
+        allow list: if isValidId(workerId) && (
+          isOwner(workerId) ||
+          isAdmin() ||
+          isSupervisorForSite(workerSiteId(workerId))
+        );
 
         allow create: if isValidId(workerId)
           && isValidId(notifId)
@@ -460,6 +718,7 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && (
             isAdmin() ||
+            isSupervisorForSite(workerSiteId(workerId)) ||
             (
               isOwner(workerId) &&
               isSeedId(notifId) &&
@@ -482,7 +741,32 @@ service cloud.firestore {
       }
     }
 
-    // Confidential Complaints (Isolated from supervisors; routed directly to Authorized Officer)
+    // Collection-group list rules scoped strictly by siteId for Supervisor & Admin site queues
+    match /{path=**}/attendance/{recordId} {
+      allow list: if isAdmin()
+        || (isVerified() && resource.data.ownerId == request.auth.uid)
+        || ('siteId' in resource.data && isSupervisorForSite(resource.data.siteId));
+    }
+
+    match /{path=**}/salarySlips/{slipId} {
+      allow list: if isAdmin()
+        || (isVerified() && resource.data.ownerId == request.auth.uid)
+        || ('siteId' in resource.data && isSupervisorForSite(resource.data.siteId));
+    }
+
+    match /{path=**}/requests/{requestId} {
+      allow list: if isAdmin()
+        || (isVerified() && resource.data.ownerId == request.auth.uid)
+        || ('siteId' in resource.data && isSupervisorForSite(resource.data.siteId));
+    }
+
+    match /{path=**}/complaints/{complaintId} {
+      allow list: if isAdmin()
+        || (isVerified() && resource.data.ownerId == request.auth.uid)
+        || ('siteId' in resource.data && isSupervisorForSite(resource.data.siteId));
+    }
+
+    // Confidential Complaints (Isolated from ALL supervisors; routed ONLY to Authorized Company Officer)
     match /confidentialComplaints/{complaintId} {
       allow get: if isValidId(complaintId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
       allow list: if isAdmin() || (isVerified() && resource.data.ownerId == request.auth.uid);
@@ -510,7 +794,12 @@ service cloud.firestore {
     match /teamLeaves/{slotId} {
       allow get: if isValidId(slotId) && isVerified();
       allow list: if isVerified() && resource.data.teamSize >= 1;
-      allow create, update: if isValidId(slotId) && isAdmin() && isValidTeamLeaveSlot(incoming());
+      allow create, update: if isValidId(slotId)
+        && isValidTeamLeaveSlot(incoming())
+        && (
+          isAdmin() ||
+          ('siteId' in incoming() && isSupervisorForSite(incoming().siteId))
+        );
       allow delete: if isValidId(slotId) && isAdmin();
     }
   }

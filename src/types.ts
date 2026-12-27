@@ -1,5 +1,7 @@
 export type Lang = 'hi' | 'en';
 
+export type AppFlavor = 'labour' | 'supervisor';
+
 export type ModuleId =
   | 'home'
   | 'profile'
@@ -16,6 +18,14 @@ export type ModuleId =
   | 'notifications'
   | 'documents'
   | 'help';
+
+export type SupervisorModuleId =
+  | 'sup_attendance'
+  | 'sup_approvals'
+  | 'sup_safety'
+  | 'sup_crew'
+  | 'sup_salary'
+  | 'sup_admin';
 
 export type RequestType =
   | 'advance'
@@ -40,6 +50,44 @@ export type RequestStatus =
   | 'resolved'
   | 'escalated'
   | 'cancelled';
+
+export interface SupervisorAssignment {
+  id: string;
+  email: string;
+  fullName: string;
+  phone: string;
+  assignedSiteId: string;
+  assignedSiteName: string;
+  status: 'active' | 'revoked';
+  assignedBy: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
+
+export interface SiteRosterEntry {
+  id: string;
+  email: string;
+  employeeCode: string;
+  fullName: string;
+  fatherName: string;
+  mobile: string;
+  designation: string;
+  department: string;
+  siteId: string;
+  siteName: string;
+  supervisorName: string;
+  supervisorPhone: string;
+  dailyWage: number;
+  otRatePerHour: number;
+  roomNumber: string;
+  teamId: string;
+  teamSize: number;
+  leaveBalance: number;
+  claimedByUid: string;
+  createdBy: string;
+  createdAt: unknown;
+  updatedAt: unknown;
+}
 
 export interface WorkerProfile {
   ownerId: string;
@@ -78,6 +126,7 @@ export interface WorkerProfile {
 export interface AttendanceRecord {
   id: string;
   ownerId: string;
+  siteId?: string;
   date: string;
   punchIn: string;
   punchOut: string;
@@ -95,6 +144,7 @@ export interface AttendanceRecord {
 export interface SalarySlip {
   id: string;
   ownerId: string;
+  siteId?: string;
   monthKey: string;
   monthLabel: string;
   presentDays: number;
@@ -117,6 +167,9 @@ export interface SalarySlip {
 export interface WorkerRequest {
   id: string;
   ownerId: string;
+  siteId?: string;
+  workerName?: string;
+  teamId?: string;
   requestType: RequestType;
   title: string;
   category: string;
@@ -140,6 +193,8 @@ export interface WorkerRequest {
 export interface WorkerComplaint {
   id: string;
   ownerId: string;
+  siteId?: string;
+  workerName?: string;
   trackingCode: string;
   category: string;
   description: string;
@@ -189,6 +244,7 @@ export interface WorkerNotification {
 
 export interface TeamLeaveSlot {
   id: string;
+  siteId?: string;
   teamId: string;
   date: string;
   approvedCount: number;

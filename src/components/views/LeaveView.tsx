@@ -1,19 +1,21 @@
 import { useMemo, useState } from 'react';
 import { CalendarDays, Users } from 'lucide-react';
 import { APP_TEXT } from '../../lib/i18n';
-import type { Lang, WorkerProfile, WorkerRequest } from '../../types';
+import type { Lang, TeamLeaveSlot, WorkerProfile, WorkerRequest } from '../../types';
 import { InfoBanner, SectionHeader, StatusText } from '../ui/Primitives';
 
 export function LeaveView({
   lang,
   profile,
   requests,
+  teamLeaves = [],
   onSubmitLeave,
   onCancel,
 }: {
   lang: Lang;
   profile: WorkerProfile;
   requests: WorkerRequest[];
+  teamLeaves?: TeamLeaveSlot[];
   onSubmitLeave: (
     date: string,
     duration: 'full_day' | 'half_day',
@@ -35,14 +37,18 @@ export function LeaveView({
   // 10-member team availability check (max 1 normal leave per date)
   const teamMaxNormalLeaves = Math.max(1, Math.floor(profile.teamSize / 10));
   const usedOnSelectedDate = useMemo(() => {
-    const activeWorkerLeave = leaveRequests.filter(
-      (r) =>
-        r.targetDate === date &&
-        !r.isEmergency &&
-        ['pending', 'approved'].includes(r.status)
+    const slotMatch = teamLeaves.find(
+      (s) => s.teamId === profile.teamId && s.date === date
+    );
+    const approvedCount = slotMatch ? slotMatch.approvedCount : 0;
+    const ownPendingCount = leaveRequests.filter(
+      (r) => r.targetDate === date && !r.isEmergency && r.status === 'pending'
     ).length;
-    return activeWorkerLeave;
-  }, [leaveRequests, date]);
+    const ownApprovedCount = leaveRequests.filter(
+      (r) => r.targetDate === date && !r.isEmergency && r.status === 'approved'
+    ).length;
+    return Math.max(approvedCount, ownApprovedCount) + ownPendingCount;
+  }, [leaveRequests, teamLeaves, profile.teamId, date]);
 
   const normalSlotFull = usedOnSelectedDate >= teamMaxNormalLeaves;
 

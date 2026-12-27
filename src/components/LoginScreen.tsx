@@ -14,11 +14,12 @@ import {
 } from 'lucide-react';
 import { SITE_HERO_BANNER_URL } from '../lib/firebase';
 import { APP_TEXT } from '../lib/i18n';
-import type { Lang } from '../types';
+import type { AppFlavor, Lang } from '../types';
 import { ImageWithFallback } from './ui/Primitives';
 
 export interface LoginScreenProps {
   lang: Lang;
+  flavor?: AppFlavor;
   onToggleLang: () => void;
   onGoogleSignIn: () => Promise<void>;
   onEmailSignIn: (email: string, password: string) => Promise<void>;
@@ -90,12 +91,14 @@ function mapAuthError(e: unknown, lang: Lang): string {
 
 export function LoginScreen({
   lang,
+  flavor = 'labour',
   onToggleLang,
   onGoogleSignIn,
   onEmailSignIn,
   onEmailSignUp,
   onPasswordReset,
 }: LoginScreenProps) {
+  const isSupervisorApp = flavor === 'supervisor';
   const [mode, setMode] = useState<AuthMode>('signin');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -105,6 +108,8 @@ export function LoginScreen({
   const [err, setErr] = useState('');
   const [info, setInfo] = useState('');
   const t = APP_TEXT[lang];
+  const brandLabel = isSupervisorApp ? t.supervisorBrand : t.brand;
+  const subBrandLabel = isSupervisorApp ? t.supervisorSubtitle : t.appTitle;
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
@@ -181,31 +186,50 @@ export function LoginScreen({
     }
   };
 
-  const highlights = [
-    {
-      icon: Clock,
-      label: lang === 'hi' ? 'हाजिरी व ओवरटाइम विवरण' : 'Daily attendance & OT log',
-    },
-    {
-      icon: Wallet,
-      label: lang === 'hi' ? 'सैलरी स्लिप, एडवांस व तत्काल सहायता' : 'Salary slip, advance & urgent money',
-    },
-    {
-      icon: HardHat,
-      label: lang === 'hi' ? '24 घंटे में सेफ्टी सामान (OTP पुष्टि)' : '24-hr safety PPE with OTP pickup',
-    },
-    {
-      icon: ShieldCheck,
-      label: lang === 'hi' ? 'गोपनीय शिकायत सुरक्षा' : 'Confidential complaint protection',
-    },
-  ];
+  const highlights = isSupervisorApp
+    ? [
+        {
+          icon: Clock,
+          label: lang === 'hi' ? 'हाजिरी व ओवरटाइम पंच (लाइव सिंक)' : 'Daily attendance & OT punch (live sync)',
+        },
+        {
+          icon: Wallet,
+          label: lang === 'hi' ? 'एडवांस, तत्काल पैसे व सैलरी स्लिप' : 'Advance, urgent money & salary slips',
+        },
+        {
+          icon: HardHat,
+          label: lang === 'hi' ? 'सेफ्टी PPE व 4-अंकीय OTP जारी करें' : 'Issue safety PPE & 4-digit pickup OTP',
+        },
+        {
+          icon: ShieldCheck,
+          label: lang === 'hi' ? '1-of-10 छुट्टी व साइट रोस्टर नियंत्रण' : '1-of-10 team leave & crew roster',
+        },
+      ]
+    : [
+        {
+          icon: Clock,
+          label: lang === 'hi' ? 'हाजिरी व ओवरटाइम विवरण' : 'Daily attendance & OT log',
+        },
+        {
+          icon: Wallet,
+          label: lang === 'hi' ? 'सैलरी स्लिप, एडवांस व तत्काल सहायता' : 'Salary slip, advance & urgent money',
+        },
+        {
+          icon: HardHat,
+          label: lang === 'hi' ? '24 घंटे में सेफ्टी सामान (OTP पुष्टि)' : '24-hr safety PPE with OTP pickup',
+        },
+        {
+          icon: ShieldCheck,
+          label: lang === 'hi' ? 'गोपनीय शिकायत सुरक्षा' : 'Confidential complaint protection',
+        },
+      ];
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] flex flex-col pb-safe">
       <header className="w-full pt-safe bg-[#F6F7F9] sticky top-0 z-20">
         <div className="w-full max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
           <span className="text-lg font-bold tracking-tight text-[#0F1B2D] whitespace-nowrap shrink-0">
-            {t.brand}
+            {brandLabel}
           </span>
           <button
             type="button"
@@ -230,13 +254,13 @@ export function LoginScreen({
             <div className="absolute inset-0 bg-gradient-to-t from-[#0A1320]/95 via-[#0A1320]/55 to-[#0A1320]/15" />
             <div className="relative h-full p-6 sm:p-10 flex flex-col justify-end text-white">
               <p className="text-sm font-medium text-amber-300 mb-2">
-                {t.brand} · {t.appTitle}
+                {brandLabel} · {subBrandLabel}
               </p>
               <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-balance leading-[1.12] max-w-xl">
-                {t.signInTitle}
+                {isSupervisorApp ? t.supervisorSignInTitle : t.signInTitle}
               </h1>
               <p className="text-sm sm:text-base text-slate-200 mt-3 max-w-lg leading-relaxed">
-                {t.signInSubtitle}
+                {isSupervisorApp ? t.supervisorSignInSubtitle : t.signInSubtitle}
               </p>
             </div>
           </div>
@@ -246,9 +270,13 @@ export function LoginScreen({
               <div className="flex items-center gap-2 text-xs font-medium text-slate-500 mb-4">
                 <Lock className="w-3.5 h-3.5 text-slate-500" />
                 <span>
-                  {lang === 'hi'
-                    ? 'सुरक्षित कर्मचारी लॉगिन · निजी डेटा'
-                    : 'Private Worker Account · Secure Access'}
+                  {isSupervisorApp
+                    ? lang === 'hi'
+                      ? 'सुपरवाइजर व एडमिन पोर्टल · साइट सिंक'
+                      : 'Supervisor & Admin Portal · Site Sync'
+                    : lang === 'hi'
+                      ? 'सुरक्षित कर्मचारी लॉगिन · निजी डेटा'
+                      : 'Private Worker Account · Secure Access'}
                 </span>
               </div>
 
@@ -256,7 +284,9 @@ export function LoginScreen({
                 {mode === 'signup'
                   ? lang === 'hi'
                     ? 'नया खाता बनाएं'
-                    : 'Create worker account'
+                    : isSupervisorApp
+                      ? 'Create supervisor account'
+                      : 'Create worker account'
                   : mode === 'reset'
                     ? lang === 'hi'
                       ? 'पासवर्ड रीसेट करें'
@@ -466,6 +496,7 @@ export function LoginScreen({
 
 export function VerifyEmailScreen({
   lang,
+  flavor = 'labour',
   email,
   onToggleLang,
   onCheckVerified,
@@ -473,6 +504,7 @@ export function VerifyEmailScreen({
   onLogout,
 }: {
   lang: Lang;
+  flavor?: AppFlavor;
   email: string;
   onToggleLang: () => void;
   onCheckVerified: () => Promise<boolean>;
@@ -483,6 +515,7 @@ export function VerifyEmailScreen({
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const t = APP_TEXT[lang];
+  const brandLabel = flavor === 'supervisor' ? t.supervisorBrand : t.brand;
 
   const handleCheck = async () => {
     setErr('');
@@ -526,7 +559,7 @@ export function VerifyEmailScreen({
     <div className="min-h-screen bg-[#F6F7F9] flex flex-col pb-safe">
       <header className="w-full pt-safe bg-[#F6F7F9]">
         <div className="w-full max-w-3xl mx-auto px-4 h-16 flex items-center justify-between">
-          <span className="text-lg font-bold tracking-tight text-[#0F1B2D]">{t.brand}</span>
+          <span className="text-lg font-bold tracking-tight text-[#0F1B2D]">{brandLabel}</span>
           <button
             type="button"
             onClick={onToggleLang}

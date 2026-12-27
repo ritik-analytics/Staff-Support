@@ -1,8 +1,10 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
+const isSupervisor = process.env.VITE_APP_FLAVOR === 'supervisor';
+
 const config: CapacitorConfig = {
-  appId: 'com.svrengineering.labour',
-  appName: 'SVR Labour',
+  appId: isSupervisor ? 'com.svrengineering.supervisor' : 'com.svrengineering.labour',
+  appName: isSupervisor ? 'SVR Supervisor' : 'SVR Labour',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

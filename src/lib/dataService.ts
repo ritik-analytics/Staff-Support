@@ -4,12 +4,15 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
   writeBatch,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType, WORKER_AVATAR_URL } from './firebase';
@@ -19,6 +22,8 @@ import type {
   Lang,
   RequestType,
   SalarySlip,
+  SiteRosterEntry,
+  TeamLeaveSlot,
   WorkerComplaint,
   WorkerNotification,
   WorkerProfile,
@@ -44,28 +49,48 @@ export async function ensureWorkerProfile(user: User): Promise<WorkerProfile> {
       return snap.data() as WorkerProfile;
     }
 
-    const rawName = (user.displayName || user.email?.split('@')[0] || 'SVR Worker').trim();
+    // Check if Supervisor or Admin pre-registered this worker's email in siteRoster
+    let roster: SiteRosterEntry | null = null;
+    const normalizedEmail = (user.email || '').trim().toLowerCase();
+    if (normalizedEmail) {
+      try {
+        const rosterSnap = await getDoc(doc(db, 'siteRoster', normalizedEmail));
+        if (rosterSnap.exists()) {
+          roster = rosterSnap.data() as SiteRosterEntry;
+        }
+      } catch {
+        // Ignore if no pre-registration exists
+      }
+    }
+
+    const rawName = (
+      roster?.fullName ||
+      user.displayName ||
+      user.email?.split('@')[0] ||
+      'SVR Worker'
+    ).trim();
+
     const newProfile: WorkerProfile = {
       ownerId: user.uid,
-      employeeCode: makeEmployeeCode(user.uid),
+      employeeCode: roster?.employeeCode || makeEmployeeCode(user.uid),
       fullName: cleanStr(rawName.length >= 2 ? rawName : 'SVR Worker', 100),
-      fatherName: 'Mahesh Kumar',
+      fatherName: roster?.fatherName || 'Mahesh Kumar',
       dob: '1994-06-14',
-      mobile: '+91 98765 43210',
+      mobile: roster?.mobile || '+91 98765 43210',
       address: 'Block C, Worker Camp Sector 18, Gurugram',
-      designation: 'Senior Pipe Fitter',
-      department: 'Civil & Mechanical Fabrication',
-      siteId: 'site_sector18_plant',
-      siteName: 'SVR Sector 18 Industrial Plant',
-      supervisorName: 'Vikram Singh',
-      supervisorPhone: '+91 98111 22334',
-      joiningDate: '2024-03-12',
-      dailyWage: 600,
-      otRatePerHour: 100,
-      roomNumber: 'Camp B · Room 204',
-      teamId: 'team_fab_alpha',
-      teamSize: 10,
-      leaveBalance: 8,
+      designation: roster?.designation || 'Senior Pipe Fitter',
+      department: roster?.department || 'Civil & Mechanical Fabrication',
+      siteId: roster?.siteId || 'site_sector18_plant',
+      siteName: roster?.siteName || 'SVR Sector 18 Industrial Plant',
+      supervisorName: roster?.supervisorName || 'Vikram Singh',
+      supervisorPhone: roster?.supervisorPhone || '+91 98111 22334',
+      joiningDate: new Date().toISOString().slice(0, 10),
+      dailyWage: roster?.dailyWage ?? 600,
+      otRatePerHour: roster?.otRatePerHour ?? 100,
+      roomNumber: roster?.roomNumber || 'Camp B · Room 204',
+      teamId: roster?.teamId || 'team_fab_alpha',
+      teamSize: roster?.teamSize ?? 10,
+      leaveBalance: roster?.leaveBalance ?? 8,
       bankAccountMasked: 'XXXX XXXX 4821',
       bankName: 'State Bank of India',
       bankStatus: 'verified',
@@ -80,6 +105,18 @@ export async function ensureWorkerProfile(user: User): Promise<WorkerProfile> {
     };
 
     await setDoc(ref, newProfile);
+
+    if (roster && normalizedEmail && !roster.claimedByUid) {
+      try {
+        await updateDoc(doc(db, 'siteRoster', normalizedEmail), {
+          claimedByUid: user.uid,
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-fatal if roster claim fails
+      }
+    }
+
     const created = await getDoc(ref);
     return created.data() as WorkerProfile;
   } catch (error) {
@@ -108,43 +145,183 @@ export interface WorkspaceData {
   notifications: WorkerNotification[];
 }
 
+export interface WorkerLiveCallbacks {
+  onProfile: (profile: WorkerProfile) => void;
+  onAttendance: (items: AttendanceRecord[]) => void;
+  onSalarySlips: (items: SalarySlip[]) => void;
+  onRequests: (items: WorkerRequest[]) => void;
+  onComplaints: (items: WorkerComplaint[]) => void;
+  onConfidentialComplaints: (items: ConfidentialComplaint[]) => void;
+  onNotifications: (items: WorkerNotification[]) => void;
+  onTeamLeaves: (items: TeamLeaveSlot[]) => void;
+  onError?: (err: unknown) => void;
+}
+
+export function subscribeWorkerWorkspace(
+  uid: string,
+  teamId: string,
+  callbacks: WorkerLiveCallbacks
+): Unsubscribe {
+  const unsubs: Unsubscribe[] = [];
+
+  unsubs.push(
+    onSnapshot(
+      doc(db, 'workers', uid),
+      (snap) => {
+        if (snap.exists()) {
+          callbacks.onProfile(snap.data() as WorkerProfile);
+        }
+      },
+      (err) => {
+        console.error('Profile listener error:', err);
+        callbacks.onError?.(err);
+      }
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'workers', uid, 'attendance'), orderBy('date', 'desc'), limit(31)),
+      (snap) => {
+        callbacks.onAttendance(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<AttendanceRecord, 'id'>),
+          }))
+        );
+      },
+      (err) => {
+        console.error('Attendance listener error:', err);
+      }
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'workers', uid, 'salarySlips'), orderBy('monthKey', 'desc'), limit(12)),
+      (snap) => {
+        callbacks.onSalarySlips(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<SalarySlip, 'id'>),
+          }))
+        );
+      },
+      (err) => {
+        console.error('Salary listener error:', err);
+      }
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'workers', uid, 'requests'), orderBy('createdAt', 'desc'), limit(50)),
+      (snap) => {
+        callbacks.onRequests(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<WorkerRequest, 'id'>),
+          }))
+        );
+      },
+      (err) => {
+        console.error('Requests listener error:', err);
+      }
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'workers', uid, 'complaints'), orderBy('createdAt', 'desc'), limit(30)),
+      (snap) => {
+        callbacks.onComplaints(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<WorkerComplaint, 'id'>),
+          }))
+        );
+      },
+      (err) => {
+        console.error('Complaints listener error:', err);
+      }
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'workers', uid, 'notifications'), orderBy('createdAt', 'desc'), limit(30)),
+      (snap) => {
+        callbacks.onNotifications(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<WorkerNotification, 'id'>),
+          }))
+        );
+      },
+      (err) => {
+        console.error('Notifications listener error:', err);
+      }
+    )
+  );
+
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'confidentialComplaints'), where('ownerId', '==', uid), limit(30)),
+      (snap) => {
+        callbacks.onConfidentialComplaints(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<ConfidentialComplaint, 'id'>),
+          }))
+        );
+      },
+      (err) => {
+        console.error('Confidential listener error:', err);
+      }
+    )
+  );
+
+  if (teamId) {
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'teamLeaves'), where('teamId', '==', teamId), limit(30)),
+        (snap) => {
+          callbacks.onTeamLeaves(
+            snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<TeamLeaveSlot, 'id'>),
+            }))
+          );
+        },
+        () => {
+          callbacks.onTeamLeaves([]);
+        }
+      )
+    );
+  }
+
+  return () => {
+    unsubs.forEach((u) => u());
+  };
+}
+
 export async function loadWorkspaceData(uid: string): Promise<WorkspaceData> {
   const [attRes, salRes, reqRes, compRes, confRes, notifRes] = await Promise.all([
     getDocs(
-      query(
-        collection(db, 'workers', uid, 'attendance'),
-        orderBy('date', 'desc'),
-        limit(31)
-      )
+      query(collection(db, 'workers', uid, 'attendance'), orderBy('date', 'desc'), limit(31))
     ).catch((e) => handleFirestoreError(e, OperationType.LIST, `workers/${uid}/attendance`)),
     getDocs(
-      query(
-        collection(db, 'workers', uid, 'salarySlips'),
-        orderBy('monthKey', 'desc'),
-        limit(12)
-      )
+      query(collection(db, 'workers', uid, 'salarySlips'), orderBy('monthKey', 'desc'), limit(12))
     ).catch((e) => handleFirestoreError(e, OperationType.LIST, `workers/${uid}/salarySlips`)),
     getDocs(
-      query(
-        collection(db, 'workers', uid, 'requests'),
-        orderBy('createdAt', 'desc'),
-        limit(50)
-      )
+      query(collection(db, 'workers', uid, 'requests'), orderBy('createdAt', 'desc'), limit(50))
     ).catch((e) => handleFirestoreError(e, OperationType.LIST, `workers/${uid}/requests`)),
     getDocs(
-      query(
-        collection(db, 'workers', uid, 'complaints'),
-        orderBy('createdAt', 'desc'),
-        limit(30)
-      )
+      query(collection(db, 'workers', uid, 'complaints'), orderBy('createdAt', 'desc'), limit(30))
     ).catch((e) => handleFirestoreError(e, OperationType.LIST, `workers/${uid}/complaints`)),
     loadConfidentialForOwner(uid).catch(() => [] as ConfidentialComplaint[]),
     getDocs(
-      query(
-        collection(db, 'workers', uid, 'notifications'),
-        orderBy('createdAt', 'desc'),
-        limit(30)
-      )
+      query(collection(db, 'workers', uid, 'notifications'), orderBy('createdAt', 'desc'), limit(30))
     ).catch((e) => handleFirestoreError(e, OperationType.LIST, `workers/${uid}/notifications`)),
   ]);
 
@@ -176,32 +353,14 @@ export async function loadWorkspaceData(uid: string): Promise<WorkspaceData> {
 export async function loadConfidentialForOwner(uid: string): Promise<ConfidentialComplaint[]> {
   const path = 'confidentialComplaints';
   try {
-    const { where } = await import('firebase/firestore');
-    const q = query(
-      collection(db, path),
-      where('ownerId', '==', uid),
-      orderBy('createdAt', 'desc'),
-      limit(30)
-    );
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(30));
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({
       id: d.id,
       ...(d.data() as Omit<ConfidentialComplaint, 'id'>),
     }));
-  } catch {
-    // Fallback without orderBy in case composite index is still building
-    try {
-      const { where } = await import('firebase/firestore');
-      const snap = await getDocs(
-        query(collection(db, path), where('ownerId', '==', uid), limit(30))
-      );
-      return snap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<ConfidentialComplaint, 'id'>),
-      }));
-    } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, path);
-    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
@@ -219,21 +378,21 @@ export async function seedStarterSiteData(profile: WorkerProfile): Promise<void>
   const d3 = new Date(now);
   d3.setDate(now.getDate() - 3);
 
-  // 4 starter attendance records (<= 10 docs total batch!)
   const seedAttendance: Array<{ id: string; data: Omit<AttendanceRecord, 'id'> }> = [
     {
       id: `seed_att_${fmt(d0)}`,
       data: {
         ownerId: uid,
+        siteId: profile.siteId,
         date: fmt(d0),
         punchIn: '08:00 AM',
         punchOut: '07:00 PM',
         dutyHours: 9,
         otHours: 2,
         status: 'present',
-        normalEarning: 600,
-        otEarning: 200,
-        grossEarning: 800,
+        normalEarning: profile.dailyWage,
+        otEarning: profile.otRatePerHour * 2,
+        grossEarning: profile.dailyWage + profile.otRatePerHour * 2,
         punchedBy: profile.supervisorName,
         siteName: profile.siteName,
         createdAt: serverTimestamp(),
@@ -243,15 +402,16 @@ export async function seedStarterSiteData(profile: WorkerProfile): Promise<void>
       id: `seed_att_${fmt(d1)}`,
       data: {
         ownerId: uid,
+        siteId: profile.siteId,
         date: fmt(d1),
         punchIn: '08:05 AM',
         punchOut: '06:00 PM',
         dutyHours: 9,
         otHours: 1,
         status: 'present',
-        normalEarning: 600,
-        otEarning: 100,
-        grossEarning: 700,
+        normalEarning: profile.dailyWage,
+        otEarning: profile.otRatePerHour,
+        grossEarning: profile.dailyWage + profile.otRatePerHour,
         punchedBy: profile.supervisorName,
         siteName: profile.siteName,
         createdAt: serverTimestamp(),
@@ -261,15 +421,16 @@ export async function seedStarterSiteData(profile: WorkerProfile): Promise<void>
       id: `seed_att_${fmt(d2)}`,
       data: {
         ownerId: uid,
+        siteId: profile.siteId,
         date: fmt(d2),
         punchIn: '08:00 AM',
         punchOut: '01:00 PM',
         dutyHours: 4.5,
         otHours: 0,
         status: 'half_day',
-        normalEarning: 300,
+        normalEarning: Math.round(profile.dailyWage / 2),
         otEarning: 0,
-        grossEarning: 300,
+        grossEarning: Math.round(profile.dailyWage / 2),
         punchedBy: profile.supervisorName,
         siteName: profile.siteName,
         createdAt: serverTimestamp(),
@@ -279,6 +440,7 @@ export async function seedStarterSiteData(profile: WorkerProfile): Promise<void>
       id: `seed_att_${fmt(d3)}`,
       data: {
         ownerId: uid,
+        siteId: profile.siteId,
         date: fmt(d3),
         punchIn: '',
         punchOut: '',
@@ -299,9 +461,9 @@ export async function seedStarterSiteData(profile: WorkerProfile): Promise<void>
     batch.set(doc(db, 'workers', uid, 'attendance', id), data);
   });
 
-  // 2 salary slips
   batch.set(doc(db, 'workers', uid, 'salarySlips', 'seed_slip_2026_12'), {
     ownerId: uid,
+    siteId: profile.siteId,
     monthKey: '2026-12',
     monthLabel: 'December 2026',
     presentDays: 22,
@@ -323,6 +485,7 @@ export async function seedStarterSiteData(profile: WorkerProfile): Promise<void>
 
   batch.set(doc(db, 'workers', uid, 'salarySlips', 'seed_slip_2026_11'), {
     ownerId: uid,
+    siteId: profile.siteId,
     monthKey: '2026-11',
     monthLabel: 'November 2026',
     presentDays: 25,
@@ -342,9 +505,11 @@ export async function seedStarterSiteData(profile: WorkerProfile): Promise<void>
     createdAt: serverTimestamp(),
   });
 
-  // 1 Ready Safety PPE Request (to demonstrate OTP receipt confirmation!)
   batch.set(doc(db, 'workers', uid, 'requests', 'seed_req_safety_01'), {
     ownerId: uid,
+    siteId: profile.siteId,
+    workerName: profile.fullName,
+    teamId: profile.teamId,
     requestType: 'safety_ppe',
     title: 'Safety Helmet & Gloves',
     category: 'safety_helmet',
@@ -365,9 +530,11 @@ export async function seedStarterSiteData(profile: WorkerProfile): Promise<void>
     updatedAt: serverTimestamp(),
   });
 
-  // 1 Approved Advance History item
   batch.set(doc(db, 'workers', uid, 'requests', 'seed_req_adv_01'), {
     ownerId: uid,
+    siteId: profile.siteId,
+    workerName: profile.fullName,
+    teamId: profile.teamId,
     requestType: 'advance',
     title: 'Salary Advance',
     category: 'family_expense',
@@ -388,7 +555,6 @@ export async function seedStarterSiteData(profile: WorkerProfile): Promise<void>
     updatedAt: serverTimestamp(),
   });
 
-  // 2 Notifications
   batch.set(doc(db, 'workers', uid, 'notifications', 'seed_notif_01'), {
     ownerId: uid,
     category: 'safety',
@@ -413,11 +579,9 @@ export async function seedStarterSiteData(profile: WorkerProfile): Promise<void>
     createdAt: serverTimestamp(),
   });
 
-  // Commit child records FIRST while sampleSeeded is still false on worker profile
   const path = `workers/${uid}/seed`;
   try {
     await batch.commit();
-    // Flip sampleSeeded flag to true so starter seed can never be re-run
     await updateDoc(doc(db, 'workers', uid), {
       sampleSeeded: true,
       updatedAt: serverTimestamp(),
@@ -429,6 +593,9 @@ export async function seedStarterSiteData(profile: WorkerProfile): Promise<void>
 
 export interface CreateRequestInput {
   ownerId: string;
+  siteId: string;
+  workerName: string;
+  teamId: string;
   requestType: RequestType;
   title: string;
   category: string;
@@ -449,6 +616,9 @@ export async function createWorkerRequest(input: CreateRequestInput): Promise<st
   try {
     await setDoc(doc(db, 'workers', input.ownerId, 'requests', id), {
       ownerId: input.ownerId,
+      siteId: cleanStr(input.siteId, 64),
+      workerName: cleanStr(input.workerName, 100),
+      teamId: cleanStr(input.teamId, 64),
       requestType: input.requestType,
       title: cleanStr(input.title, 120),
       category: cleanStr(input.category, 80),
@@ -518,6 +688,8 @@ export async function escalateWorkerRequest(
 
 export async function createGeneralComplaint(input: {
   ownerId: string;
+  siteId: string;
+  workerName: string;
   category: string;
   description: string;
   evidenceType: 'none' | 'photo' | 'video' | 'audio';
@@ -530,6 +702,8 @@ export async function createGeneralComplaint(input: {
   try {
     await setDoc(doc(db, 'workers', input.ownerId, 'complaints', id), {
       ownerId: input.ownerId,
+      siteId: cleanStr(input.siteId, 64),
+      workerName: cleanStr(input.workerName, 100),
       trackingCode: code,
       category: cleanStr(input.category, 64),
       description: cleanStr(input.description, 1000),

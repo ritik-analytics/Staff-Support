@@ -1,12 +1,17 @@
-import type { Lang, ModuleId, RequestStatus } from '../types';
+import type { Lang, ModuleId, RequestStatus, SupervisorModuleId } from '../types';
 
 export const APP_TEXT = {
   en: {
     brand: 'SVR Engineering',
     appTitle: 'Labour Support',
+    supervisorBrand: 'SVR Supervisor',
+    supervisorSubtitle: 'Site Operations & Live Sync',
     signInTitle: 'Workforce Support Portal',
+    supervisorSignInTitle: 'Site Supervisor Portal',
     signInSubtitle:
       'Check attendance, salary slips, advance and urgent money requests, leave availability, safety PPE, confidential complaints, and your digital ID card.',
+    supervisorSignInSubtitle:
+      'Punch daily crew attendance and overtime, approve advance, urgent money and leave requests, issue safety PPE OTPs, resolve room tickets, and generate salary slips with live sync to SVR Labour.',
     signInButton: 'Sign in with Google',
     signingIn: 'Signing in...',
     langLabel: 'हिन्दी',
@@ -28,6 +33,12 @@ export const APP_TEXT = {
     documents: 'ID & Docs',
     help: 'Help & Support',
     more: 'More',
+    sup_attendance: 'Roll-Call',
+    sup_approvals: 'Approvals',
+    sup_safety: 'Safety OTP',
+    sup_crew: 'Crew',
+    sup_salary: 'Salary Slip',
+    sup_admin: 'Admin',
     pending: 'Pending',
     approved: 'Approved',
     rejected: 'Rejected',
@@ -82,9 +93,14 @@ export const APP_TEXT = {
   hi: {
     brand: 'SVR Engineering',
     appTitle: 'लेबर सहायता',
+    supervisorBrand: 'SVR Supervisor',
+    supervisorSubtitle: 'साइट संचालन व लाइव सिंक',
     signInTitle: 'लेबर सपोर्ट पोर्टल',
+    supervisorSignInTitle: 'साइट सुपरवाइजर पोर्टल',
     signInSubtitle:
       'अपनी हाजिरी, सैलरी स्लिप, एडवांस व तत्काल सहायता, छुट्टी, सेफ्टी उपकरण, गोपनीय शिकायत और डिजिटल आईडी कार्ड एक जगह देखें।',
+    supervisorSignInSubtitle:
+      'लेबर की रोज़ की हाजिरी व ओवरटाइम दर्ज करें, एडवांस, तत्काल पैसे, छुट्टी व सेफ्टी OTP जारी करें, रूम समस्या सुलझाएं और सैलरी स्लिप बनाएं — सब कुछ Labour ऐप में लाइव दिखेगा।',
     signInButton: 'Google से लॉगिन करें',
     signingIn: 'लॉगिन हो रहा है...',
     langLabel: 'EN',
@@ -106,6 +122,12 @@ export const APP_TEXT = {
     documents: 'आईडी व दस्तावेज',
     help: 'मदद व सहायता',
     more: 'अन्य',
+    sup_attendance: 'हाजिरी पंच',
+    sup_approvals: 'स्वीकृतियाँ',
+    sup_safety: 'सेफ्टी OTP',
+    sup_crew: 'लेबर टीम',
+    sup_salary: 'सैलरी स्लिप',
+    sup_admin: 'एडमिन',
     pending: 'लंबित',
     approved: 'स्वीकृत',
     rejected: 'अस्वीकृत',
@@ -164,7 +186,7 @@ export function getStatusLabel(status: RequestStatus | string, lang: Lang): stri
   return dict[status] || status.replaceAll('_', ' ');
 }
 
-export function getModuleLabel(id: ModuleId, lang: Lang): string {
+export function getModuleLabel(id: ModuleId | SupervisorModuleId, lang: Lang): string {
   const dict = APP_TEXT[lang] as Record<string, string>;
   return dict[id] || id;
 }
