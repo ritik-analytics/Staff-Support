@@ -24,7 +24,29 @@ export function LoginScreen({
     try {
       await onSignIn();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Sign-in failed. Please try again.');
+      const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code?: unknown }).code || '') : '';
+      const raw = e instanceof Error ? e.message : '';
+      if (code === 'auth/unauthorized-domain' || raw.includes('auth/unauthorized-domain')) {
+        setErr(
+          lang === 'hi'
+            ? 'यह ऐप डोमेन (localhost) Firebase Authorized Domains में अभी जुड़ा नहीं है। कृपया Firebase Console → Authentication → Settings → Authorized domains में "localhost" जोड़ें।'
+            : 'This app domain (localhost) is not yet listed in Firebase Authorized Domains. Add "localhost" under Firebase Console → Authentication → Settings → Authorized domains.'
+        );
+      } else if (code === 'auth/popup-blocked' || raw.includes('auth/popup-blocked')) {
+        setErr(
+          lang === 'hi'
+            ? 'लॉगिन पॉपअप ब्लॉक हो गया। कृपया पॉपअप अनुमति दें या दोबारा कोशिश करें।'
+            : 'Sign-in popup was blocked. Please allow popups and try again.'
+        );
+      } else if (code === 'auth/popup-closed-by-user' || raw.includes('auth/popup-closed-by-user')) {
+        setErr(
+          lang === 'hi'
+            ? 'लॉगिन पूरा होने से पहले विंडो बंद हो गई। कृपया दोबारा कोशिश करें।'
+            : 'Sign-in window was closed before completing. Please try again.'
+        );
+      } else {
+        setErr(raw || (lang === 'hi' ? 'लॉगिन विफल रहा। कृपया दोबारा कोशिश करें।' : 'Sign-in failed. Please try again.'));
+      }
     } finally {
       setBusy(false);
     }
@@ -50,23 +72,25 @@ export function LoginScreen({
   ];
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] flex flex-col">
-      <header className="w-full max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
-        <span className="text-lg font-bold tracking-tight text-[#0F1B2D] whitespace-nowrap shrink-0">
-          {t.brand}
-        </span>
-        <button
-          type="button"
-          onClick={onToggleLang}
-          className="inline-flex items-center gap-2 min-h-[44px] px-3.5 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-        >
-          <Globe className="w-4 h-4 text-slate-600" />
-          <span>{t.langLabel}</span>
-        </button>
+    <div className="min-h-screen bg-[#F6F7F9] flex flex-col pb-safe">
+      <header className="w-full pt-safe bg-[#F6F7F9] sticky top-0 z-20">
+        <div className="w-full max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between">
+          <span className="text-lg font-bold tracking-tight text-[#0F1B2D] whitespace-nowrap shrink-0">
+            {t.brand}
+          </span>
+          <button
+            type="button"
+            onClick={onToggleLang}
+            className="inline-flex items-center gap-2 min-h-[44px] px-3.5 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Globe className="w-4 h-4 text-slate-600" />
+            <span>{t.langLabel}</span>
+          </button>
+        </div>
       </header>
 
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-8 py-6 sm:py-10 flex items-center">
-        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-8 py-4 sm:py-10 flex items-center">
+        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 items-stretch">
           <div className="lg:col-span-7 relative rounded-3xl overflow-hidden min-h-[260px] sm:min-h-[380px] lg:min-h-[520px] bg-[#0F1B2D]">
             <ImageWithFallback
               src={SITE_HERO_BANNER_URL}
@@ -74,7 +98,7 @@ export function LoginScreen({
               className="w-full h-full object-cover absolute inset-0"
               fallbackTitle="SVR Engineering"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#0A1320]/90 via-[#0A1320]/35 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#0A1320]/95 via-[#0A1320]/55 to-[#0A1320]/15" />
             <div className="relative h-full p-6 sm:p-10 flex flex-col justify-end text-white">
               <p className="text-sm font-medium text-amber-300 mb-2">
                 {t.brand} · {t.appTitle}

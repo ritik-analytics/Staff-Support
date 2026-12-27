@@ -677,12 +677,12 @@ function LabourAppInner() {
             className="absolute inset-0 bg-slate-950/50 backdrop-blur-[2px]"
             onClick={() => setDrawerOpen(false)}
           />
-          <div className="relative w-72 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col">
+          <div className="relative w-72 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col pt-safe pb-safe">
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}
               aria-label="Close menu"
-              className="absolute top-3.5 right-3 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
+              className="absolute right-3 top-[calc(max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px))+0.75rem)] min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
             >
               <X className="w-5 h-5" />
             </button>
@@ -693,26 +693,28 @@ function LabourAppInner() {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Mobile Top Bar (compact <=56px) */}
-        <header className="lg:hidden sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-3 flex items-center justify-between gap-2 no-print">
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            aria-label="Open menu"
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-800 hover:bg-slate-100"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-          <span className="text-base font-semibold text-[#0F1B2D] truncate">
-            {activeModule === 'home' ? t.brand : getModuleLabel(activeModule, lang)}
-          </span>
-          <button
-            type="button"
-            onClick={handleToggleLang}
-            className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0"
-          >
-            {t.langLabel}
-          </button>
+        {/* Mobile Top Bar (respects Android status bar safe area) */}
+        <header className="lg:hidden sticky top-0 z-30 pt-safe bg-white/95 backdrop-blur-md border-b border-slate-200/90 no-print">
+          <div className="h-14 px-3 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open menu"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-800 hover:bg-slate-100"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <span className="text-base font-semibold text-[#0F1B2D] truncate">
+              {activeModule === 'home' ? t.brand : getModuleLabel(activeModule, lang)}
+            </span>
+            <button
+              type="button"
+              onClick={handleToggleLang}
+              className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0"
+            >
+              {t.langLabel}
+            </button>
+          </div>
         </header>
 
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10">
@@ -720,10 +722,10 @@ function LabourAppInner() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (5 tabs, compact height) */}
+      {/* Mobile Bottom Navigation Bar (5 tabs, respects gesture bar safe area) */}
       <nav
         aria-label="Primary navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 grid grid-cols-5 items-center h-16 pb-safe no-print"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 grid grid-cols-5 items-center min-h-16 pt-1 pb-safe no-print"
       >
         {bottomTabs.map((tab) => {
           const Icon = tab.icon;
