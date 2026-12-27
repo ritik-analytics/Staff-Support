@@ -1,0 +1,346 @@
+import {
+  ArrowRight,
+  Bell,
+  CalendarDays,
+  HardHat,
+  MessageSquareWarning,
+  Wallet,
+  Zap,
+  Banknote,
+  Sparkles,
+} from 'lucide-react';
+import { SITE_HERO_BANNER_URL } from '../../lib/firebase';
+import { APP_TEXT } from '../../lib/i18n';
+import type {
+  AttendanceRecord,
+  Lang,
+  ModuleId,
+  SalarySlip,
+  WorkerNotification,
+  WorkerProfile,
+  WorkerRequest,
+} from '../../types';
+import { formatINR, ImageWithFallback, StatusText } from '../ui/Primitives';
+
+export function HomeView({
+  lang,
+  profile,
+  attendance,
+  salarySlips,
+  requests,
+  notifications,
+  onNavigate,
+  onSeedSample,
+  seeding,
+}: {
+  lang: Lang;
+  profile: WorkerProfile;
+  attendance: AttendanceRecord[];
+  salarySlips: SalarySlip[];
+  requests: WorkerRequest[];
+  notifications: WorkerNotification[];
+  onNavigate: (id: ModuleId) => void;
+  onSeedSample: () => Promise<void>;
+  seeding: boolean;
+}) {
+  const t = APP_TEXT[lang];
+  const latestAtt = attendance[0];
+  const currentSlip = salarySlips[0];
+  const pendingCount = requests.filter((r) => ['pending', 'ready', 'escalated'].includes(r.status)).length;
+  const approvedCount = requests.filter((r) => ['approved', 'confirmed', 'resolved'].includes(r.status)).length;
+  const unreadNotifications = notifications.slice(0, 3);
+
+  const quickActions: Array<{
+    id: ModuleId;
+    label: string;
+    sub: string;
+    icon: typeof Wallet;
+    accent?: boolean;
+  }> = [
+    {
+      id: 'advance',
+      label: t.applyAdvance,
+      sub: lang === 'hi' ? 'वेतन से पहले राशि' : 'Salary advance',
+      icon: Banknote,
+    },
+    {
+      id: 'urgent_money',
+      label: t.urgentMoneyAction,
+      sub: lang === 'hi' ? '₹1,000–₹2,000 · 1 घंटा' : '₹1,000–₹2,000 · 1 Hr',
+      icon: Zap,
+      accent: true,
+    },
+    {
+      id: 'leave',
+      label: t.applyLeave,
+      sub: lang === 'hi' ? `${profile.leaveBalance} शेष छुट्टियां` : `${profile.leaveBalance} days left`,
+      icon: CalendarDays,
+    },
+    {
+      id: 'safety',
+      label: t.safetyRequest,
+      sub: lang === 'hi' ? '24 घंटे · OTP पुष्टि' : '24 Hr · OTP pickup',
+      icon: HardHat,
+    },
+    {
+      id: 'complaints',
+      label: t.reportProblem,
+      sub: lang === 'hi' ? 'गोपनीय विकल्प उपलब्ध' : 'Confidential option',
+      icon: MessageSquareWarning,
+    },
+    {
+      id: 'attendance',
+      label: t.attendanceHistory,
+      sub: lang === 'hi' ? 'सुपरवाइजर पंच रिकॉर्ड' : 'Supervisor log',
+      icon: Wallet,
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* Worker Hero Identity Card */}
+      <section className="relative rounded-3xl overflow-hidden bg-[#0F1B2D] text-white">
+        <ImageWithFallback
+          src={SITE_HERO_BANNER_URL}
+          alt={profile.siteName}
+          className="w-full h-full object-cover absolute inset-0 opacity-30"
+          fallbackTitle={profile.siteName}
+        />
+        <div className="relative p-5 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+          <div className="flex items-center gap-4 min-w-0">
+            <ImageWithFallback
+              src={profile.photoUrl}
+              alt={profile.fullName}
+              className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-white/25 shrink-0"
+            />
+            <div className="min-w-0">
+              <p className="text-xs font-mono text-amber-300 tabular-nums">
+                {profile.employeeCode}
+              </p>
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight truncate mt-0.5">
+                {profile.fullName}
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-200 mt-1 truncate">
+                {profile.designation} · {profile.siteName}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('documents')}
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <span>{lang === 'hi' ? 'डिजिटल ID कार्ड' : 'Digital ID Card'}</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      </section>
+
+      {/* Starter Seed Banner (only before first explicit user seed) */}
+      {!profile.sampleSeeded ? (
+        <section className="rounded-2xl bg-amber-50 border border-amber-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <Sparkles className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-sm font-semibold text-amber-950">{t.loadSampleTitle}</h3>
+              <p className="text-xs sm:text-sm text-amber-900/90 mt-0.5 leading-relaxed">
+                {t.loadSampleDesc}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onSeedSample}
+            disabled={seeding}
+            className="min-h-[44px] px-5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-60 transition-colors cursor-pointer"
+          >
+            {seeding ? t.seeding : t.loadSampleBtn}
+          </button>
+        </section>
+      ) : null}
+
+      {/* Core Today + Month KPI Row */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <button
+          type="button"
+          onClick={() => onNavigate('attendance')}
+          className="text-left bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 hover:border-slate-300 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-slate-500">{t.todayAttendance}</p>
+          <div className="mt-2">
+            {latestAtt ? (
+              <StatusText status={latestAtt.status} lang={lang} />
+            ) : (
+              <span className="text-sm font-semibold text-slate-400">—</span>
+            )}
+          </div>
+          <p className="text-xs text-slate-600 mt-2 font-mono tabular-nums">
+            {latestAtt && latestAtt.punchIn
+              ? `${latestAtt.punchIn} · ${latestAtt.dutyHours}h`
+              : lang === 'hi'
+                ? 'सुपरवाइजर पंच प्रतीक्षित'
+                : 'Awaiting punch'}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('attendance')}
+          className="text-left bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 hover:border-slate-300 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-slate-500">
+            {t.dutyTime} · {t.overtime}
+          </p>
+          <p className="text-2xl font-bold text-slate-900 mt-1.5 font-mono tabular-nums">
+            {latestAtt ? `${latestAtt.dutyHours}h` : '0h'}
+            <span className="text-sm font-medium text-amber-700 ml-1.5">
+              +{latestAtt ? latestAtt.otHours : 0}h OT
+            </span>
+          </p>
+          <p className="text-xs text-slate-600 mt-2">
+            {lang === 'hi' ? 'साइट शिफ्ट रिकॉर्ड' : 'Site shift hours'}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('salary')}
+          className="text-left bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 hover:border-slate-300 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-slate-500">{t.todayEstimate}</p>
+          <p className="text-2xl font-bold text-slate-900 mt-1.5 font-mono tabular-nums">
+            {latestAtt ? formatINR(latestAtt.grossEarning) : formatINR(0)}
+          </p>
+          <p className="text-xs text-slate-600 mt-2 font-mono tabular-nums">
+            {latestAtt
+              ? `${formatINR(latestAtt.normalEarning)} + ${formatINR(latestAtt.otEarning)} OT`
+              : `${formatINR(profile.dailyWage)}/day`}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('salary')}
+          className="text-left bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 hover:border-slate-300 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-slate-500">{t.monthTotal}</p>
+          <p className="text-2xl font-bold text-slate-900 mt-1.5 font-mono tabular-nums">
+            {currentSlip ? formatINR(currentSlip.netPayable) : formatINR(0)}
+          </p>
+          <p className="text-xs text-slate-600 mt-2 font-mono tabular-nums">
+            {lang === 'hi'
+              ? `${pendingCount} लंबित · ${approvedCount} स्वीकृत`
+              : `${pendingCount} pending · ${approvedCount} approved`}
+          </p>
+        </button>
+      </section>
+
+      {/* Quick Actions Grid */}
+      <section>
+        <h2 className="text-base font-semibold text-slate-900 mb-3">{t.quickActions}</h2>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          {quickActions.map((action) => {
+            const Icon = action.icon;
+            return (
+              <button
+                key={action.id}
+                type="button"
+                onClick={() => onNavigate(action.id)}
+                className={`text-left rounded-2xl p-4 border min-h-[96px] flex flex-col justify-between transition-colors cursor-pointer ${
+                  action.accent
+                    ? 'bg-amber-50 border-amber-200 hover:border-amber-300'
+                    : 'bg-white border-slate-200/90 hover:border-slate-300'
+                }`}
+              >
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+                    action.accent
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-slate-100 text-[#0F1B2D]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                </div>
+                <div className="mt-3">
+                  <p className="text-sm font-semibold text-slate-900 leading-tight">
+                    {action.label}
+                  </p>
+                  <p className="text-xs text-slate-600 mt-0.5 truncate">{action.sub}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Two-Column Summary: Recent Notifications + Active Requests */}
+      <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+              <Bell className="w-4 h-4 text-slate-500" />
+              <span>{t.recentUpdates}</span>
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('notifications')}
+              className="text-xs font-semibold text-[#0F1B2D] hover:underline whitespace-nowrap cursor-pointer"
+            >
+              {t.viewAll}
+            </button>
+          </div>
+          {unreadNotifications.length === 0 ? (
+            <p className="text-sm text-slate-500 py-4">{t.noRecords}</p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {unreadNotifications.map((n) => (
+                <li key={n.id} className="py-3 first:pt-0 last:pb-0">
+                  <p className="text-sm font-medium text-slate-900">
+                    {lang === 'hi' ? n.titleHi : n.titleEn}
+                  </p>
+                  <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                    {lang === 'hi' ? n.messageHi : n.messageEn}
+                  </p>
+                  <p className="text-xs text-slate-400 mt-1 font-mono">{n.dateLabel}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-base font-semibold text-slate-900">
+              {lang === 'hi' ? 'सक्रिय अनुरोध स्थिति' : 'Recent Request Status'}
+            </h2>
+            <span className="text-xs text-slate-500 font-mono tabular-nums">
+              {pendingCount} {t.pending} · {approvedCount} {t.approved}
+            </span>
+          </div>
+          {requests.length === 0 ? (
+            <p className="text-sm text-slate-500 py-4">{t.noRecords}</p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {requests.slice(0, 4).map((req) => (
+                <li
+                  key={req.id}
+                  className="py-3 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-slate-900 truncate">{req.title}</p>
+                    <p className="text-xs text-slate-500 mt-0.5 truncate">
+                      {req.amount > 0 ? `${formatINR(req.amount)} · ` : ''}
+                      {req.targetDate}
+                    </p>
+                  </div>
+                  <StatusText status={req.status} lang={lang} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

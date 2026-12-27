@@ -1,0 +1,772 @@
+import { useCallback, useEffect, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  Ambulance,
+  Banknote,
+  Bell,
+  Building2,
+  CalendarDays,
+  ChevronRight,
+  Clock,
+  CreditCard,
+  Globe,
+  HardHat,
+  HelpCircle,
+  Home,
+  LayoutGrid,
+  LogOut,
+  Menu,
+  MessageSquareWarning,
+  User as UserIcon,
+  Wallet,
+  X,
+  Zap,
+} from 'lucide-react';
+import { auth, googleProvider } from './lib/firebase';
+import {
+  cancelPendingRequest,
+  confirmSafetyOtp,
+  createConfidentialComplaint,
+  createGeneralComplaint,
+  createWorkerRequest,
+  ensureWorkerProfile,
+  escalateWorkerRequest,
+  loadWorkspaceData,
+  markNotificationRead,
+  seedStarterSiteData,
+  updatePreferredLang,
+} from './lib/dataService';
+import { APP_TEXT, getModuleLabel } from './lib/i18n';
+import type {
+  AttendanceRecord,
+  ConfidentialComplaint,
+  Lang,
+  ModuleId,
+  SalarySlip,
+  WorkerComplaint,
+  WorkerNotification,
+  WorkerProfile,
+  WorkerRequest,
+} from './types';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { LoginScreen } from './components/LoginScreen';
+import { ToastNotice } from './components/ui/Primitives';
+import { HomeView } from './components/views/HomeView';
+import { ProfileView } from './components/views/ProfileView';
+import { AttendanceView } from './components/views/AttendanceView';
+import { SalaryView } from './components/views/SalaryView';
+import { MoneyRequestsView } from './components/views/MoneyRequestsView';
+import { LeaveView } from './components/views/LeaveView';
+import { SafetyPpeView } from './components/views/SafetyPpeView';
+import { ComplaintsView } from './components/views/ComplaintsView';
+import {
+  DocumentsView,
+  HelpSupportView,
+  MedicalView,
+  NotificationsView,
+  RoomView,
+  SiteInfoView,
+} from './components/views/MoreModulesViews';
+
+const NAV_GROUPS: Array<{
+  titleEn: string;
+  titleHi: string;
+  items: Array<{ id: ModuleId; icon: typeof Home }>;
+}> = [
+  {
+    titleEn: 'Daily Work',
+    titleHi: 'दैनिक कार्य',
+    items: [
+      { id: 'home', icon: Home },
+      { id: 'attendance', icon: Clock },
+      { id: 'salary', icon: Wallet },
+      { id: 'profile', icon: UserIcon },
+    ],
+  },
+  {
+    titleEn: 'Money & Leave',
+    titleHi: 'पैसा व छुट्टी',
+    items: [
+      { id: 'advance', icon: Banknote },
+      { id: 'urgent_money', icon: Zap },
+      { id: 'leave', icon: CalendarDays },
+    ],
+  },
+  {
+    titleEn: 'Safety & Support',
+    titleHi: 'सुरक्षा व सहायता',
+    items: [
+      { id: 'safety', icon: HardHat },
+      { id: 'complaints', icon: MessageSquareWarning },
+      { id: 'medical', icon: Ambulance },
+      { id: 'room', icon: Building2 },
+    ],
+  },
+  {
+    titleEn: 'Info & Account',
+    titleHi: 'जानकारी व खाता',
+    items: [
+      { id: 'site', icon: LayoutGrid },
+      { id: 'notifications', icon: Bell },
+      { id: 'documents', icon: CreditCard },
+      { id: 'help', icon: HelpCircle },
+    ],
+  },
+];
+
+function LabourAppInner() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<WorkerProfile | null>(null);
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
+  const [salarySlips, setSalarySlips] = useState<SalarySlip[]>([]);
+  const [requests, setRequests] = useState<WorkerRequest[]>([]);
+  const [complaints, setComplaints] = useState<WorkerComplaint[]>([]);
+  const [confidentialComplaints, setConfidentialComplaints] = useState<ConfidentialComplaint[]>([]);
+  const [notifications, setNotifications] = useState<WorkerNotification[]>([]);
+  const [loadingData, setLoadingData] = useState(false);
+  const [seeding, setSeeding] = useState(false);
+  const [activeModule, setActiveModule] = useState<ModuleId>('home');
+  const [lang, setLang] = useState<Lang>('hi');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
+
+  const showNotice = useCallback((text: string, tone: 'success' | 'error' = 'success') => {
+    setNotice({ text, tone });
+    window.setTimeout(() => {
+      setNotice((curr) => (curr?.text === text ? null : curr));
+    }, 3500);
+  }, []);
+
+  const refreshData = useCallback(async (uid: string) => {
+    const data = await loadWorkspaceData(uid);
+    setAttendance(data.attendance);
+    setSalarySlips(data.salarySlips);
+    setRequests(data.requests);
+    setComplaints(data.complaints);
+    setConfidentialComplaints(data.confidentialComplaints);
+    setNotifications(data.notifications);
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setUser(nextUser);
+      if (!nextUser) {
+        setProfile(null);
+        setAttendance([]);
+        setSalarySlips([]);
+        setRequests([]);
+        setComplaints([]);
+        setConfidentialComplaints([]);
+        setNotifications([]);
+        setAuthReady(true);
+        return;
+      }
+      setLoadingData(true);
+      try {
+        const p = await ensureWorkerProfile(nextUser);
+        setProfile(p);
+        setLang(p.preferredLang || 'hi');
+        await refreshData(nextUser.uid);
+      } finally {
+        setLoadingData(false);
+        setAuthReady(true);
+      }
+    });
+    return unsub;
+  }, [refreshData]);
+
+  const handleToggleLang = async () => {
+    const next: Lang = lang === 'hi' ? 'en' : 'hi';
+    setLang(next);
+    if (user && profile) {
+      await updatePreferredLang(user.uid, next);
+      setProfile({ ...profile, preferredLang: next });
+    }
+  };
+
+  const handleSignIn = async () => {
+    await signInWithPopup(auth, googleProvider);
+  };
+
+  const handleLogout = async () => {
+    setDrawerOpen(false);
+    await signOut(auth);
+  };
+
+  const handleSeedSample = async () => {
+    if (!profile || profile.sampleSeeded) return;
+    setSeeding(true);
+    try {
+      await seedStarterSiteData(profile);
+      setProfile({ ...profile, sampleSeeded: true });
+      await refreshData(profile.ownerId);
+      showNotice(APP_TEXT[lang].sampleLoaded, 'success');
+    } catch (e) {
+      showNotice(`${APP_TEXT[lang].errorPrefix} ${e instanceof Error ? e.message : 'Error'}`, 'error');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  const navigate = (id: ModuleId) => {
+    setActiveModule(id);
+    setDrawerOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const t = APP_TEXT[lang];
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center p-6">
+        <p className="text-sm font-medium text-slate-600">{t.loading}</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginScreen lang={lang} onToggleLang={handleToggleLang} onSignIn={handleSignIn} />;
+  }
+
+  if (loadingData || !profile) {
+    return (
+      <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center p-6">
+        <p className="text-sm font-medium text-slate-600">{t.loading}</p>
+      </div>
+    );
+  }
+
+  const runAndRefresh = async (fn: () => Promise<unknown>, successMsg?: string) => {
+    try {
+      await fn();
+      await refreshData(user.uid);
+      showNotice(successMsg || t.requestSent, 'success');
+    } catch (e) {
+      showNotice(
+        `${t.errorPrefix} ${e instanceof Error ? e.message.slice(0, 120) : 'Error'}`,
+        'error'
+      );
+      throw e;
+    }
+  };
+
+  const renderModule = () => {
+    switch (activeModule) {
+      case 'home':
+        return (
+          <HomeView
+            lang={lang}
+            profile={profile}
+            attendance={attendance}
+            salarySlips={salarySlips}
+            requests={requests}
+            notifications={notifications}
+            onNavigate={navigate}
+            onSeedSample={handleSeedSample}
+            seeding={seeding}
+          />
+        );
+      case 'profile':
+        return (
+          <ProfileView
+            lang={lang}
+            profile={profile}
+            requests={requests}
+            onSubmitEditRequest={(field, reason) =>
+              runAndRefresh(() =>
+                createWorkerRequest({
+                  ownerId: user.uid,
+                  requestType: 'profile_edit',
+                  title: `Profile Edit: ${field}`,
+                  category: field,
+                  reason,
+                  slaHours: 48,
+                })
+              )
+            }
+          />
+        );
+      case 'attendance':
+        return (
+          <AttendanceView
+            lang={lang}
+            attendance={attendance}
+            requests={requests}
+            onSubmitCorrection={(date, reason) =>
+              runAndRefresh(() =>
+                createWorkerRequest({
+                  ownerId: user.uid,
+                  requestType: 'attendance_correction',
+                  title: `Attendance Correction (${date})`,
+                  category: 'attendance_correction',
+                  targetDate: date,
+                  reason,
+                  slaHours: 24,
+                })
+              )
+            }
+          />
+        );
+      case 'salary':
+        return (
+          <SalaryView
+            lang={lang}
+            profile={profile}
+            attendance={attendance}
+            salarySlips={salarySlips}
+            requests={requests}
+            onSubmitDispute={(monthLabel, reason) =>
+              runAndRefresh(() =>
+                createWorkerRequest({
+                  ownerId: user.uid,
+                  requestType: 'salary_dispute',
+                  title: `Salary Dispute: ${monthLabel}`,
+                  category: monthLabel,
+                  reason,
+                  slaHours: 48,
+                })
+              )
+            }
+          />
+        );
+      case 'advance':
+        return (
+          <MoneyRequestsView
+            mode="advance"
+            lang={lang}
+            requests={requests}
+            onCreateAdvance={(amount, reason) =>
+              runAndRefresh(() =>
+                createWorkerRequest({
+                  ownerId: user.uid,
+                  requestType: 'advance',
+                  title: `Salary Advance`,
+                  category: 'advance',
+                  amount,
+                  reason,
+                  slaHours: 48,
+                })
+              )
+            }
+            onCreateUrgent={async () => {}}
+            onCancel={(id) =>
+              runAndRefresh(() => cancelPendingRequest(user.uid, id), lang === 'hi' ? 'आवेदन रद्द हुआ।' : 'Request cancelled.')
+            }
+            onEscalate={(id, note) =>
+              runAndRefresh(() => escalateWorkerRequest(user.uid, id, note), lang === 'hi' ? 'एडमिन को भेजा गया।' : 'Escalated to Admin.')
+            }
+          />
+        );
+      case 'urgent_money':
+        return (
+          <MoneyRequestsView
+            mode="urgent_money"
+            lang={lang}
+            requests={requests}
+            onCreateAdvance={async () => {}}
+            onCreateUrgent={(amount, category, reason) =>
+              runAndRefresh(() =>
+                createWorkerRequest({
+                  ownerId: user.uid,
+                  requestType: 'urgent_money',
+                  title: `Urgent Money (${category.replaceAll('_', ' ')})`,
+                  category,
+                  amount,
+                  reason,
+                  isEmergency: true,
+                  slaHours: 1,
+                })
+              )
+            }
+            onCancel={(id) =>
+              runAndRefresh(() => cancelPendingRequest(user.uid, id), lang === 'hi' ? 'आवेदन रद्द हुआ।' : 'Request cancelled.')
+            }
+            onEscalate={(id, note) =>
+              runAndRefresh(() => escalateWorkerRequest(user.uid, id, note), lang === 'hi' ? 'एडमिन को एस्केलेट किया गया।' : 'Escalated to Admin.')
+            }
+          />
+        );
+      case 'leave':
+        return (
+          <LeaveView
+            lang={lang}
+            profile={profile}
+            requests={requests}
+            onSubmitLeave={(date, duration, isEmergency, reason) =>
+              runAndRefresh(() =>
+                createWorkerRequest({
+                  ownerId: user.uid,
+                  requestType: 'leave',
+                  title: isEmergency ? 'Emergency Leave' : 'Leave Request',
+                  category: isEmergency ? 'emergency_leave' : 'normal_leave',
+                  targetDate: date,
+                  leaveDuration: duration,
+                  isEmergency,
+                  reason,
+                  slaHours: isEmergency ? 2 : 24,
+                })
+              )
+            }
+            onCancel={(id) =>
+              runAndRefresh(() => cancelPendingRequest(user.uid, id), lang === 'hi' ? 'छुट्टी आवेदन रद्द हुआ।' : 'Leave request cancelled.')
+            }
+          />
+        );
+      case 'safety':
+        return (
+          <SafetyPpeView
+            lang={lang}
+            requests={requests}
+            onCreateSafetyRequest={(itemKey, itemLabel, qty, reason) =>
+              runAndRefresh(() =>
+                createWorkerRequest({
+                  ownerId: user.uid,
+                  requestType: 'safety_ppe',
+                  title: itemLabel,
+                  category: itemKey,
+                  quantity: qty,
+                  reason,
+                  slaHours: 24,
+                  otpCode: String(Math.floor(1000 + Math.random() * 9000)),
+                })
+              )
+            }
+            onConfirmOtp={(id) =>
+              runAndRefresh(
+                () => confirmSafetyOtp(user.uid, id),
+                lang === 'hi' ? 'OTP से प्राप्ति पुष्टि हो गई!' : 'Equipment receipt confirmed via OTP!'
+              )
+            }
+            onReportNotReceived={(id) =>
+              runAndRefresh(
+                () =>
+                  escalateWorkerRequest(
+                    user.uid,
+                    id,
+                    'Worker reported PPE equipment not received within SLA.'
+                  ),
+                lang === 'hi' ? 'एडमिन को अलर्ट भेजा गया।' : 'Alert sent to Admin.'
+              )
+            }
+          />
+        );
+      case 'complaints':
+        return (
+          <ComplaintsView
+            lang={lang}
+            complaints={complaints}
+            confidentialComplaints={confidentialComplaints}
+            onCreateGeneral={(payload) =>
+              runAndRefresh(
+                () => createGeneralComplaint({ ownerId: user.uid, ...payload }),
+                lang === 'hi' ? 'शिकायत दर्ज हुई।' : 'Complaint submitted.'
+              )
+            }
+            onCreateConfidential={(payload) =>
+              runAndRefresh(
+                () => createConfidentialComplaint({ ownerId: user.uid, ...payload }),
+                lang === 'hi'
+                  ? 'गोपनीय शिकायत सीधे अधिकृत कंपनी अधिकारी को भेजी गई।'
+                  : 'Confidential complaint routed directly to Authorized Officer.'
+              )
+            }
+          />
+        );
+      case 'medical':
+        return (
+          <MedicalView
+            lang={lang}
+            profile={profile}
+            requests={requests}
+            onCreateMedical={(type, reason, attachment) =>
+              runAndRefresh(() =>
+                createWorkerRequest({
+                  ownerId: user.uid,
+                  requestType: 'medical_emergency',
+                  title: type,
+                  category: type,
+                  reason,
+                  isEmergency: true,
+                  slaHours: 1,
+                  attachmentName: attachment,
+                })
+              )
+            }
+          />
+        );
+      case 'room':
+        return (
+          <RoomView
+            lang={lang}
+            profile={profile}
+            requests={requests}
+            onCreateRoomTicket={(cat, reason) =>
+              runAndRefresh(() =>
+                createWorkerRequest({
+                  ownerId: user.uid,
+                  requestType: 'room_facility',
+                  title: cat,
+                  category: cat,
+                  reason,
+                  slaHours: 1,
+                })
+              )
+            }
+          />
+        );
+      case 'site':
+        return (
+          <SiteInfoView
+            lang={lang}
+            profile={profile}
+            onTransferRequest={(reason) =>
+              runAndRefresh(() =>
+                createWorkerRequest({
+                  ownerId: user.uid,
+                  requestType: 'site_transfer',
+                  title: 'Site Transfer Request',
+                  category: profile.siteId,
+                  reason,
+                  slaHours: 72,
+                })
+              )
+            }
+          />
+        );
+      case 'notifications':
+        return (
+          <NotificationsView
+            lang={lang}
+            notifications={notifications}
+            onMarkRead={(id) =>
+              runAndRefresh(() => markNotificationRead(user.uid, id), lang === 'hi' ? 'पठित चिह्नित।' : 'Marked as read.')
+            }
+          />
+        );
+      case 'documents':
+        return (
+          <DocumentsView
+            lang={lang}
+            profile={profile}
+            onDocCorrection={(reason) =>
+              runAndRefresh(() =>
+                createWorkerRequest({
+                  ownerId: user.uid,
+                  requestType: 'document_correction',
+                  title: 'Document Correction Request',
+                  category: 'documents',
+                  reason,
+                  slaHours: 48,
+                })
+              )
+            }
+          />
+        );
+      case 'help':
+        return (
+          <HelpSupportView
+            lang={lang}
+            onToggleLang={handleToggleLang}
+            onSubmitTechIssue={(reason) =>
+              runAndRefresh(() =>
+                createWorkerRequest({
+                  ownerId: user.uid,
+                  requestType: 'tech_support',
+                  title: 'App Technical Issue',
+                  category: 'tech_support',
+                  reason,
+                  slaHours: 24,
+                })
+              )
+            }
+            onLogout={handleLogout}
+          />
+        );
+    }
+  };
+
+  const bottomTabs: Array<{ id: ModuleId; icon: typeof Home; label: string }> = [
+    { id: 'home', icon: Home, label: t.home },
+    { id: 'attendance', icon: Clock, label: t.attendance },
+    { id: 'salary', icon: Wallet, label: t.salary },
+    { id: 'safety', icon: HardHat, label: t.safety },
+  ];
+
+  const renderSidebarContent = () => (
+    <div className="flex flex-col h-full">
+      <div className="px-5 py-5 border-b border-slate-100">
+        <p className="text-lg font-bold tracking-tight text-[#0F1B2D]">{t.brand}</p>
+        <p className="text-xs text-slate-500 mt-0.5">{t.appTitle}</p>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.titleEn}>
+            <p className="px-3 text-xs font-semibold text-slate-400 mb-1.5">
+              {lang === 'hi' ? group.titleHi : group.titleEn}
+            </p>
+            <ul className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = activeModule === item.id;
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => navigate(item.id)}
+                      className={`w-full min-h-[42px] px-3 rounded-xl flex items-center justify-between gap-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#0F1B2D] text-white'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 truncate">
+                        <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-amber-400' : 'text-slate-500'}`} />
+                        <span className="truncate">{getModuleLabel(item.id, lang)}</span>
+                      </span>
+                      {item.id === 'notifications' && unreadCount > 0 ? (
+                        <span className={`text-xs font-mono tabular-nums ${active ? 'text-amber-300' : 'text-amber-700 font-semibold'}`}>
+                          {unreadCount}
+                        </span>
+                      ) : active ? (
+                        <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+      </nav>
+
+      <div className="p-3 border-t border-slate-100 space-y-1.5">
+        <button
+          type="button"
+          onClick={handleToggleLang}
+          className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+        >
+          <Globe className="w-4 h-4 text-slate-500" />
+          <span>{lang === 'hi' ? 'English' : 'हिन्दी'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+        >
+          <LogOut className="w-4 h-4" />
+          <span>{t.logout}</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#F6F7F9] flex">
+      {/* Desktop Fixed Left Sidebar */}
+      <aside className="hidden lg:block w-64 shrink-0 bg-white border-r border-slate-200/90 sticky top-0 h-screen no-print">
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {drawerOpen ? (
+        <div className="fixed inset-0 z-50 lg:hidden flex no-print">
+          <div
+            className="absolute inset-0 bg-slate-950/50 backdrop-blur-[2px]"
+            onClick={() => setDrawerOpen(false)}
+          />
+          <div className="relative w-72 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(false)}
+              aria-label="Close menu"
+              className="absolute top-3.5 right-3 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            {renderSidebarContent()}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Mobile Top Bar (compact <=56px) */}
+        <header className="lg:hidden sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-3 flex items-center justify-between gap-2 no-print">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-label="Open menu"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-800 hover:bg-slate-100"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <span className="text-base font-semibold text-[#0F1B2D] truncate">
+            {activeModule === 'home' ? t.brand : getModuleLabel(activeModule, lang)}
+          </span>
+          <button
+            type="button"
+            onClick={handleToggleLang}
+            className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0"
+          >
+            {t.langLabel}
+          </button>
+        </header>
+
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10">
+          {renderModule()}
+        </main>
+      </div>
+
+      {/* Mobile Bottom Navigation Bar (5 tabs, compact height) */}
+      <nav
+        aria-label="Primary navigation"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 grid grid-cols-5 items-center h-16 pb-safe no-print"
+      >
+        {bottomTabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeModule === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => navigate(tab.id)}
+              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+                active ? 'text-[#0F1B2D]' : 'text-slate-500'
+              }`}
+            >
+              <Icon className={`w-5 h-5 ${active ? 'text-amber-600' : 'text-slate-500'}`} />
+              <span className="truncate max-w-[68px]">{tab.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(true)}
+          className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+            !bottomTabs.some((b) => b.id === activeModule) ? 'text-[#0F1B2D]' : 'text-slate-500'
+          }`}
+        >
+          <LayoutGrid
+            className={`w-5 h-5 ${
+              !bottomTabs.some((b) => b.id === activeModule) ? 'text-amber-600' : 'text-slate-500'
+            }`}
+          />
+          <span>{t.more}</span>
+        </button>
+      </nav>
+
+      <ToastNotice notice={notice} onClose={() => setNotice(null)} />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <LabourAppInner />
+    </ErrorBoundary>
+  );
+}

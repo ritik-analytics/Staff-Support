@@ -1,0 +1,517 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(ownerUid) {
+      return isVerified() && request.auth.uid == ownerUid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'rk9407910@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNum(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isSeedId(id) {
+      return id.matches('^seed_[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Validation Blueprint: WorkerProfile
+    function isValidWorkerProfile(data, workerId) {
+      return data.keys().hasAll([
+          'ownerId', 'employeeCode', 'fullName', 'fatherName', 'dob', 'mobile',
+          'address', 'designation', 'department', 'siteId', 'siteName',
+          'supervisorName', 'supervisorPhone', 'joiningDate', 'dailyWage',
+          'otRatePerHour', 'roomNumber', 'teamId', 'teamSize', 'leaveBalance',
+          'bankAccountMasked', 'bankName', 'bankStatus', 'emergencyContactName',
+          'emergencyContactPhone', 'bloodGroup', 'photoUrl', 'preferredLang',
+          'sampleSeeded', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'employeeCode', 'fullName', 'fatherName', 'dob', 'mobile',
+          'address', 'designation', 'department', 'siteId', 'siteName',
+          'supervisorName', 'supervisorPhone', 'joiningDate', 'dailyWage',
+          'otRatePerHour', 'roomNumber', 'teamId', 'teamSize', 'leaveBalance',
+          'bankAccountMasked', 'bankName', 'bankStatus', 'emergencyContactName',
+          'emergencyContactPhone', 'bloodGroup', 'photoUrl', 'preferredLang',
+          'sampleSeeded', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId) && data.ownerId == workerId
+        && isStr(data.employeeCode, 3, 32) && data.employeeCode.matches('^[A-Z0-9\\-]+$')
+        && isStr(data.fullName, 2, 100)
+        && isStr(data.fatherName, 2, 100)
+        && isStr(data.dob, 0, 20)
+        && isStr(data.mobile, 0, 20)
+        && isStr(data.address, 0, 300)
+        && isStr(data.designation, 1, 80)
+        && isStr(data.department, 1, 80)
+        && isValidId(data.siteId) && data.siteId.size() <= 64
+        && isStr(data.siteName, 1, 120)
+        && isStr(data.supervisorName, 1, 100)
+        && isStr(data.supervisorPhone, 0, 20)
+        && isStr(data.joiningDate, 1, 20)
+        && isNum(data.dailyWage, 0, 50000)
+        && isNum(data.otRatePerHour, 0, 5000)
+        && isStr(data.roomNumber, 0, 32)
+        && isValidId(data.teamId) && data.teamId.size() <= 64
+        && isNum(data.teamSize, 1, 200)
+        && isNum(data.leaveBalance, 0, 60)
+        && isStr(data.bankAccountMasked, 0, 40)
+        && isStr(data.bankName, 0, 80)
+        && data.bankStatus in ['verified', 'pending', 'update_requested']
+        && isStr(data.emergencyContactName, 0, 100)
+        && isStr(data.emergencyContactPhone, 0, 20)
+        && isStr(data.bloodGroup, 0, 10)
+        && isStr(data.photoUrl, 0, 500)
+        && data.preferredLang in ['hi', 'en']
+        && data.sampleSeeded is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AttendanceRecord
+    function isValidAttendance(data, workerId) {
+      return data.keys().hasAll([
+          'ownerId', 'date', 'punchIn', 'punchOut', 'dutyHours', 'otHours',
+          'status', 'normalEarning', 'otEarning', 'grossEarning', 'punchedBy',
+          'siteName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'date', 'punchIn', 'punchOut', 'dutyHours', 'otHours',
+          'status', 'normalEarning', 'otEarning', 'grossEarning', 'punchedBy',
+          'siteName', 'createdAt'
+        ])
+        && isValidId(data.ownerId) && data.ownerId == workerId
+        && isStr(data.date, 10, 10) && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isStr(data.punchIn, 0, 20)
+        && isStr(data.punchOut, 0, 20)
+        && isNum(data.dutyHours, 0, 24)
+        && isNum(data.otHours, 0, 16)
+        && data.status in ['present', 'half_day', 'absent', 'weekly_off']
+        && isNum(data.normalEarning, 0, 50000)
+        && isNum(data.otEarning, 0, 20000)
+        && isNum(data.grossEarning, 0, 70000)
+        && isStr(data.punchedBy, 1, 100)
+        && isStr(data.siteName, 1, 120)
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: SalarySlip
+    function isValidSalarySlip(data, workerId) {
+      return data.keys().hasAll([
+          'ownerId', 'monthKey', 'monthLabel', 'presentDays', 'halfDays',
+          'absentDays', 'totalWorkingHours', 'totalOtHours', 'baseSalary',
+          'otAmount', 'grossSalary', 'advanceDeduction', 'otherDeductions',
+          'netPayable', 'paymentStatus', 'paymentDate', 'paymentReference', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'monthKey', 'monthLabel', 'presentDays', 'halfDays',
+          'absentDays', 'totalWorkingHours', 'totalOtHours', 'baseSalary',
+          'otAmount', 'grossSalary', 'advanceDeduction', 'otherDeductions',
+          'netPayable', 'paymentStatus', 'paymentDate', 'paymentReference', 'createdAt'
+        ])
+        && isValidId(data.ownerId) && data.ownerId == workerId
+        && isStr(data.monthKey, 7, 7) && data.monthKey.matches('^\\d{4}-\\d{2}$')
+        && isStr(data.monthLabel, 1, 40)
+        && isNum(data.presentDays, 0, 31)
+        && isNum(data.halfDays, 0, 31)
+        && isNum(data.absentDays, 0, 31)
+        && isNum(data.totalWorkingHours, 0, 600)
+        && isNum(data.totalOtHours, 0, 300)
+        && isNum(data.baseSalary, 0, 200000)
+        && isNum(data.otAmount, 0, 100000)
+        && isNum(data.grossSalary, 0, 300000)
+        && isNum(data.advanceDeduction, 0, 200000)
+        && isNum(data.otherDeductions, 0, 100000)
+        && isNum(data.netPayable, 0, 300000)
+        && data.paymentStatus in ['pending', 'paid']
+        && isStr(data.paymentDate, 0, 20)
+        && isStr(data.paymentReference, 0, 64)
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: WorkerRequest
+    function isValidWorkerRequest(data, workerId) {
+      return data.keys().hasAll([
+          'ownerId', 'requestType', 'title', 'category', 'reason', 'amount',
+          'quantity', 'targetDate', 'leaveDuration', 'isEmergency', 'slaHours',
+          'otpCode', 'otpConfirmed', 'attachmentName', 'status', 'adminNote',
+          'expectedDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'requestType', 'title', 'category', 'reason', 'amount',
+          'quantity', 'targetDate', 'leaveDuration', 'isEmergency', 'slaHours',
+          'otpCode', 'otpConfirmed', 'attachmentName', 'status', 'adminNote',
+          'expectedDate', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId) && data.ownerId == workerId
+        && data.requestType in [
+          'advance', 'urgent_money', 'leave', 'safety_ppe',
+          'profile_edit', 'attendance_correction', 'salary_dispute',
+          'room_facility', 'medical_emergency', 'site_transfer',
+          'document_correction', 'tech_support'
+        ]
+        && isStr(data.title, 2, 120)
+        && isStr(data.category, 0, 80)
+        && isStr(data.reason, 3, 600)
+        && isNum(data.amount, 0, 200000)
+        && isNum(data.quantity, 0, 100)
+        && isStr(data.targetDate, 0, 32)
+        && data.leaveDuration in ['none', 'full_day', 'half_day']
+        && data.isEmergency is bool
+        && isNum(data.slaHours, 0, 720)
+        && isStr(data.otpCode, 0, 6)
+        && data.otpConfirmed is bool
+        && isStr(data.attachmentName, 0, 120)
+        && data.status in ['pending', 'approved', 'rejected', 'ready', 'confirmed', 'resolved', 'escalated', 'cancelled']
+        && isStr(data.adminNote, 0, 300)
+        && isStr(data.expectedDate, 0, 32)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (data.requestType != 'urgent_money' || (data.amount >= 1000 && data.amount <= 2000 && data.slaHours == 1));
+    }
+
+    // Validation Blueprint: WorkerComplaint
+    function isValidWorkerComplaint(data, workerId) {
+      return data.keys().hasAll([
+          'ownerId', 'trackingCode', 'category', 'description', 'evidenceType',
+          'evidenceName', 'slaHours', 'status', 'resolutionNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'trackingCode', 'category', 'description', 'evidenceType',
+          'evidenceName', 'slaHours', 'status', 'resolutionNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId) && data.ownerId == workerId
+        && isStr(data.trackingCode, 4, 32) && data.trackingCode.matches('^[A-Z0-9\\-]+$')
+        && isStr(data.category, 1, 64)
+        && isStr(data.description, 5, 1000)
+        && data.evidenceType in ['none', 'photo', 'video', 'audio']
+        && isStr(data.evidenceName, 0, 120)
+        && isNum(data.slaHours, 0, 720)
+        && data.status in ['open', 'in_review', 'resolved', 'escalated']
+        && isStr(data.resolutionNote, 0, 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: ConfidentialComplaint
+    function isValidConfidentialComplaint(data) {
+      return data.keys().hasAll([
+          'ownerId', 'trackingCode', 'category', 'description', 'evidenceType',
+          'evidenceName', 'hideIdentityFromSupervisor', 'retaliationProtectionRequested',
+          'routedTo', 'status', 'officerNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'trackingCode', 'category', 'description', 'evidenceType',
+          'evidenceName', 'hideIdentityFromSupervisor', 'retaliationProtectionRequested',
+          'routedTo', 'status', 'officerNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isStr(data.trackingCode, 4, 32) && data.trackingCode.matches('^CONF-[A-Z0-9\\-]+$')
+        && data.category in ['supervisor_misbehaviour', 'threatening', 'harassment', 'safety_retaliation', 'other_confidential']
+        && isStr(data.description, 10, 1500)
+        && data.evidenceType in ['none', 'photo', 'video', 'audio']
+        && isStr(data.evidenceName, 0, 120)
+        && data.hideIdentityFromSupervisor == true
+        && data.retaliationProtectionRequested is bool
+        && data.routedTo == 'authorized_company_officer'
+        && data.status in ['submitted_to_officer', 'under_independent_review', 'resolved']
+        && isStr(data.officerNote, 0, 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: WorkerNotification
+    function isValidNotification(data, workerId) {
+      return data.keys().hasAll([
+          'ownerId', 'category', 'titleEn', 'titleHi', 'messageEn', 'messageHi',
+          'isRead', 'dateLabel', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'category', 'titleEn', 'titleHi', 'messageEn', 'messageHi',
+          'isRead', 'dateLabel', 'createdAt'
+        ])
+        && isValidId(data.ownerId) && data.ownerId == workerId
+        && isStr(data.category, 1, 40)
+        && isStr(data.titleEn, 1, 120)
+        && isStr(data.titleHi, 1, 160)
+        && isStr(data.messageEn, 1, 300)
+        && isStr(data.messageHi, 1, 400)
+        && data.isRead is bool
+        && isStr(data.dateLabel, 1, 32)
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: TeamLeaveSlot
+    function isValidTeamLeaveSlot(data) {
+      return data.keys().hasAll(['teamId', 'date', 'approvedCount', 'maxAllowed', 'teamSize'])
+        && data.keys().hasOnly(['teamId', 'date', 'approvedCount', 'maxAllowed', 'teamSize'])
+        && isValidId(data.teamId) && data.teamId.size() <= 64
+        && isStr(data.date, 10, 10) && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && isNum(data.approvedCount, 0, 50)
+        && isNum(data.maxAllowed, 0, 50)
+        && isNum(data.teamSize, 1, 200);
+    }
+
+    // Admin registry (read self only, deny client writes)
+    match /admins/{adminUid} {
+      allow get: if isVerified() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list, create, update, delete: if false;
+    }
+
+    // Worker profile (PII strictly isolated)
+    match /workers/{workerId} {
+      allow get: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
+      allow list: if isAdmin() || (isVerified() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isValidId(workerId)
+        && isOwner(workerId)
+        && isValidWorkerProfile(incoming(), workerId)
+        && incoming().sampleSeeded == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(workerId)
+        && isValidWorkerProfile(incoming(), workerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(workerId) &&
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['preferredLang', 'updatedAt']) ||
+              (existing().sampleSeeded == false && incoming().sampleSeeded == true && incoming().diff(existing()).affectedKeys().hasOnly(['sampleSeeded', 'updatedAt']))
+            )
+          )
+        );
+
+      allow delete: if isValidId(workerId) && isAdmin();
+
+      // Subcollection: Attendance (supervisor-punched, read-only for worker)
+      match /attendance/{recordId} {
+        allow get: if isValidId(workerId) && isValidId(recordId) && (isOwner(workerId) || isAdmin());
+        allow list: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
+
+        allow create: if isValidId(workerId)
+          && isValidId(recordId)
+          && isValidAttendance(incoming(), workerId)
+          && incoming().createdAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(workerId) &&
+              isSeedId(recordId) &&
+              exists(/databases/$(database)/documents/workers/$(workerId)) &&
+              get(/databases/$(database)/documents/workers/$(workerId)).data.sampleSeeded == false
+            )
+          );
+
+        allow update, delete: if isValidId(workerId) && isValidId(recordId) && isAdmin();
+      }
+
+      // Subcollection: Salary Slips (read-only for worker)
+      match /salarySlips/{slipId} {
+        allow get: if isValidId(workerId) && isValidId(slipId) && (isOwner(workerId) || isAdmin());
+        allow list: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
+
+        allow create: if isValidId(workerId)
+          && isValidId(slipId)
+          && isValidSalarySlip(incoming(), workerId)
+          && incoming().createdAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(workerId) &&
+              isSeedId(slipId) &&
+              exists(/databases/$(database)/documents/workers/$(workerId)) &&
+              get(/databases/$(database)/documents/workers/$(workerId)).data.sampleSeeded == false
+            )
+          );
+
+        allow update, delete: if isValidId(workerId) && isValidId(slipId) && isAdmin();
+      }
+
+      // Subcollection: Unified Worker Requests
+      match /requests/{requestId} {
+        allow get: if isValidId(workerId) && isValidId(requestId) && (isOwner(workerId) || isAdmin());
+        allow list: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
+
+        allow create: if isValidId(workerId)
+          && isValidId(requestId)
+          && isValidWorkerRequest(incoming(), workerId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(workerId) &&
+              (
+                incoming().status == 'pending' ||
+                (
+                  isSeedId(requestId) &&
+                  incoming().status in ['approved', 'ready'] &&
+                  exists(/databases/$(database)/documents/workers/$(workerId)) &&
+                  get(/databases/$(database)/documents/workers/$(workerId)).data.sampleSeeded == false
+                )
+              )
+            )
+          );
+
+        allow update: if isValidId(workerId)
+          && isValidId(requestId)
+          && isValidWorkerRequest(incoming(), workerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().requestType == existing().requestType
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(workerId) &&
+              !(existing().status in ['approved', 'rejected', 'confirmed', 'resolved', 'cancelled']) &&
+              (
+                (existing().status == 'pending' && incoming().status == 'cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                (existing().requestType == 'safety_ppe' && existing().status == 'ready' && existing().otpConfirmed == false && incoming().status == 'confirmed' && incoming().otpConfirmed == true && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'otpConfirmed', 'updatedAt'])) ||
+                (existing().requestType in ['safety_ppe', 'urgent_money'] && existing().status in ['pending', 'ready'] && incoming().status == 'escalated' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']))
+              )
+            )
+          );
+
+        allow delete: if isValidId(workerId) && isValidId(requestId) && isAdmin();
+      }
+
+      // Subcollection: General Complaints
+      match /complaints/{complaintId} {
+        allow get: if isValidId(workerId) && isValidId(complaintId) && (isOwner(workerId) || isAdmin());
+        allow list: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
+
+        allow create: if isValidId(workerId)
+          && isValidId(complaintId)
+          && isValidWorkerComplaint(incoming(), workerId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isAdmin() || (isOwner(workerId) && incoming().status == 'open'));
+
+        allow update: if isValidId(workerId)
+          && isValidId(complaintId)
+          && isValidWorkerComplaint(incoming(), workerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().trackingCode == existing().trackingCode
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(workerId) &&
+              existing().status in ['open', 'in_review'] &&
+              incoming().status == 'escalated' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isValidId(workerId) && isValidId(complaintId) && isAdmin();
+      }
+
+      // Subcollection: Worker Notifications
+      match /notifications/{notifId} {
+        allow get: if isValidId(workerId) && isValidId(notifId) && (isOwner(workerId) || isAdmin());
+        allow list: if isValidId(workerId) && (isOwner(workerId) || isAdmin());
+
+        allow create: if isValidId(workerId)
+          && isValidId(notifId)
+          && isValidNotification(incoming(), workerId)
+          && incoming().createdAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isOwner(workerId) &&
+              isSeedId(notifId) &&
+              exists(/databases/$(database)/documents/workers/$(workerId)) &&
+              get(/databases/$(database)/documents/workers/$(workerId)).data.sampleSeeded == false
+            )
+          );
+
+        allow update: if isValidId(workerId)
+          && isValidId(notifId)
+          && isValidNotification(incoming(), workerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && (
+            isAdmin() ||
+            (isOwner(workerId) && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']))
+          );
+
+        allow delete: if isValidId(workerId) && isValidId(notifId) && isAdmin();
+      }
+    }
+
+    // Confidential Complaints (Isolated from supervisors; routed directly to Authorized Officer)
+    match /confidentialComplaints/{complaintId} {
+      allow get: if isValidId(complaintId) && (isAdmin() || (isVerified() && existing().ownerId == request.auth.uid));
+      allow list: if isAdmin() || (isVerified() && resource.data.ownerId == request.auth.uid);
+
+      allow create: if isValidId(complaintId)
+        && isVerified()
+        && isValidConfidentialComplaint(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'submitted_to_officer'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(complaintId)
+        && isAdmin()
+        && isValidConfidentialComplaint(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().trackingCode == existing().trackingCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(complaintId) && isAdmin();
+    }
+
+    // Team Leave Slots (used for 1-of-10 team availability check)
+    match /teamLeaves/{slotId} {
+      allow get: if isValidId(slotId) && isVerified();
+      allow list: if isVerified() && resource.data.teamSize >= 1;
+      allow create, update: if isValidId(slotId) && isAdmin() && isValidTeamLeaveSlot(incoming());
+      allow delete: if isValidId(slotId) && isAdmin();
+    }
+  }
+}
