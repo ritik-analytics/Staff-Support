@@ -44,6 +44,8 @@ import type {
   WorkerRequest,
 } from '../../types';
 import { LanguageSwitcher, ToastNotice } from '../ui/Primitives';
+import { NetworkStatusBar } from '../ui/NetworkStatusBar';
+import { NoticeBoardBanner } from '../ui/NoticeBoardBanner';
 import { SupervisorAttendanceView } from './SupervisorAttendanceView';
 import { SupervisorApprovalsView } from './SupervisorApprovalsView';
 import { SupervisorSafetyView } from './SupervisorSafetyView';
@@ -597,7 +599,10 @@ export function SupervisorShell({
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10">
+        <NetworkStatusBar lang={lang} />
+
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10 space-y-5">
+          <NoticeBoardBanner lang={lang} role="supervisor" siteId={activeSiteId} />
           {renderModule()}
         </main>
       </div>

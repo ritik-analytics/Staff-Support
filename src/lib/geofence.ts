@@ -1,3 +1,6 @@
+import { collection, getDocs } from 'firebase/firestore';
+import { db } from './firebase';
+
 export interface SiteGeofence {
   siteId: string;
   siteName: string;
@@ -41,6 +44,37 @@ export function saveSiteGeofence(fence: SiteGeofence): void {
   } catch {
     // Ignore storage errors
   }
+}
+
+export async function syncGeofencesFromCloud(): Promise<Record<string, SiteGeofence>> {
+  const local = loadSiteGeofences();
+  try {
+    const snap = await getDocs(collection(db, 'siteGeofences'));
+    if (!snap.empty) {
+      const merged: Record<string, SiteGeofence> = { ...local };
+      snap.forEach((docSnap) => {
+        const item = docSnap.data() as Partial<SiteGeofence>;
+        if (
+          typeof item.latitude === 'number' &&
+          typeof item.longitude === 'number' &&
+          typeof item.radiusMeters === 'number'
+        ) {
+          merged[docSnap.id] = {
+            siteId: item.siteId || docSnap.id,
+            siteName: item.siteName || docSnap.id,
+            latitude: item.latitude,
+            longitude: item.longitude,
+            radiusMeters: item.radiusMeters,
+          };
+        }
+      });
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+      return merged;
+    }
+  } catch {
+    // Ignore permission errors before updated Firestore rules are deployed
+  }
+  return local;
 }
 
 /** Haversine distance in meters between two lat/lng points */

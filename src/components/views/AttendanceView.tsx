@@ -19,7 +19,7 @@ import {
   type GpsFix,
   type LocalPunchRecord,
 } from '../../lib/evidenceStore';
-import { evaluateGeofence } from '../../lib/geofence';
+import { evaluateGeofence, syncGeofencesFromCloud } from '../../lib/geofence';
 import { APP_TEXT } from '../../lib/i18n';
 import { appendAuditLog } from '../../lib/slaEngine';
 import type { AttendanceRecord, Lang, WorkerProfile, WorkerRequest } from '../../types';
@@ -69,6 +69,10 @@ export function AttendanceView({
   useEffect(() => {
     setLocalPunch(loadLocalPunch(profile.ownerId, todayStr));
   }, [profile.ownerId, todayStr]);
+
+  useEffect(() => {
+    void syncGeofencesFromCloud();
+  }, [profile.siteId]);
 
   const byDate = useMemo(() => {
     const map = new Map<string, AttendanceRecord>();

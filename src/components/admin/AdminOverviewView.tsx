@@ -1,14 +1,27 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Building2,
   ClipboardCheck,
   Clock,
+  Download,
   HardHat,
+  Megaphone,
+  Pin,
   ShieldAlert,
+  Trash2,
   Users,
 } from 'lucide-react';
+import { downloadCsv } from '../../lib/adminService';
+import {
+  loadBroadcastNotices,
+  saveBroadcastNotices,
+  syncBroadcastNoticesFromCloud,
+  type BroadcastNotice,
+  type NoticeAudience,
+  type NoticeCategory,
+} from '../../lib/noticeBoardStore';
 import {
   getMillis,
   type AdminModuleId,
@@ -60,6 +73,25 @@ export function AdminOverviewView({
   confidentialComplaints: ConfidentialComplaint[];
 }) {
   const today = new Date().toISOString().slice(0, 10);
+
+  const [notices, setNotices] = useState<BroadcastNotice[]>(() => loadBroadcastNotices());
+  const [noticeTitle, setNoticeTitle] = useState('');
+  const [noticeMsg, setNoticeMsg] = useState('');
+  const [noticeCategory, setNoticeCategory] = useState<NoticeCategory>('general');
+  const [noticeAudience, setNoticeAudience] = useState<NoticeAudience>('all');
+  const [noticeSite, setNoticeSite] = useState<string>('all');
+  const [noticePinned, setNoticePinned] = useState(false);
+  const [noticeFeedback, setNoticeFeedback] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void syncBroadcastNoticesFromCloud().then((items) => {
+      if (active) setNotices(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const metrics = useMemo(() => {
     const todayAtt = attendance.filter((a) => a.date === today);
@@ -161,6 +193,77 @@ export function AdminOverviewView({
     return Array.from(map.values()).sort((a, b) => b.crewCount - a.crewCount);
   }, [supervisors, workers, roster, attendance, today, requests, complaints]);
 
+  const handleExportSummaryCsv = () => {
+    downloadCsv(
+      `svr-daily-summary-${today}.csv`,
+      [
+        'Site ID',
+        'Site Name',
+        'Assigned Supervisors',
+        'Active Crew',
+        'Roster Pending',
+        'Present Today',
+        'Attendance %',
+        'Pending Requests',
+        'Open Complaints',
+      ],
+      siteRows.map((row) => [
+        row.siteId,
+        row.siteName,
+        row.supervisorNames.join('; ') || 'Unassigned',
+        row.crewCount,
+        row.rosterPendingCount,
+        row.presentToday,
+        row.crewCount > 0 ? `${Math.round((row.presentToday / row.crewCount) * 100)}%` : '0%',
+        row.pendingRequests,
+        row.openComplaints,
+      ])
+    );
+  };
+
+  const handlePublishNotice = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!noticeTitle.trim() || !noticeMsg.trim()) return;
+    const item: BroadcastNotice = {
+      id: `ntc_${Date.now()}`,
+      title: noticeTitle.trim(),
+      message: noticeMsg.trim(),
+      category: noticeCategory,
+      audience: noticeAudience,
+      siteId: noticeSite,
+      pinned: noticePinned,
+      createdBy: 'Admin',
+      createdAt: new Date().toISOString(),
+    };
+    const next = [item, ...notices];
+    setNotices(next);
+    const synced = await saveBroadcastNotices(next);
+    setNoticeTitle('');
+    setNoticeMsg('');
+    setNoticePinned(false);
+    setNoticeFeedback(
+      synced
+        ? lang === 'hi'
+          ? 'सूचना सभी ऐप्स पर लाइव प्रकाशित हुई'
+          : 'Notice published live to cloud'
+        : lang === 'hi'
+          ? 'सूचना स्थानीय रूप से सेव हुई (cloud rules deploy के बाद सभी फोन पर दिखेगी)'
+          : 'Notice saved locally (cloud sync activates after Firestore rules deploy)'
+    );
+  };
+
+  const handleTogglePin = async (id: string) => {
+    const next = notices.map((n) => (n.id === id ? { ...n, pinned: !n.pinned } : n));
+    setNotices(next);
+    await saveBroadcastNotices(next);
+  };
+
+  const handleDeleteNotice = async (id: string) => {
+    const next = notices.filter((n) => n.id !== id);
+    setNotices(next);
+    await saveBroadcastNotices(next);
+  };
+
   return (
     <div className="space-y-6">
       <SectionHeader
@@ -177,15 +280,25 @@ export function AdminOverviewView({
             : `${lang === 'hi' ? 'चयनित साइट फ़िल्टर:' : 'Filtered Site:'} ${selectedSiteId}`
         }
         action={
-          selectedSiteId !== 'all' ? (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => onSelectSite('all')}
-              className="min-h-[40px] px-4 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
+              onClick={handleExportSummaryCsv}
+              className="min-h-[40px] px-3.5 rounded-xl bg-[#0F1B2D] text-white text-xs font-semibold hover:bg-[#1B2D47] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
-              {lang === 'hi' ? 'सभी साइट्स दिखाएं' : 'Show All Sites'}
+              <Download className="w-3.5 h-3.5" />
+              <span>{lang === 'hi' ? 'दैनिक सारांश CSV' : 'Summary CSV'}</span>
             </button>
-          ) : undefined
+            {selectedSiteId !== 'all' ? (
+              <button
+                type="button"
+                onClick={() => onSelectSite('all')}
+                className="min-h-[40px] px-4 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+              >
+                {lang === 'hi' ? 'सभी साइट्स दिखाएं' : 'Show All Sites'}
+              </button>
+            ) : null}
+          </div>
         }
       />
 
@@ -334,7 +447,24 @@ export function AdminOverviewView({
                         ) : null}
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 font-semibold">
-                        {row.presentToday}
+                        <div>{row.presentToday}</div>
+                        <div className="mt-1 w-16 ml-auto h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-600 rounded-full"
+                            style={{
+                              width: `${
+                                row.crewCount > 0
+                                  ? Math.min(100, Math.round((row.presentToday / row.crewCount) * 100))
+                                  : 0
+                              }%`,
+                            }}
+                          />
+                        </div>
+                        <div className="text-[10px] font-medium text-slate-500 mt-0.5 tabular-nums">
+                          {row.crewCount > 0
+                            ? `${Math.round((row.presentToday / row.crewCount) * 100)}%`
+                            : '0%'}
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-amber-700 font-semibold">
                         {row.pendingRequests}
@@ -470,6 +600,151 @@ export function AdminOverviewView({
             </ul>
           )}
         </div>
+      </div>
+
+      {/* Broadcast Notice Board Manager (Admin -> Supervisors & Workers) */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Megaphone className="w-4 h-4 text-amber-600" />
+              <span>
+                {lang === 'hi'
+                  ? 'ब्रॉडकास्ट नोटिस बोर्ड (सभी साइट्स व टीम)'
+                  : 'Broadcast Notice Board (All Apps)'}
+              </span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {lang === 'hi'
+                ? 'शिफ्ट, सुरक्षा, वेतन या ज़रूरी घोषणा सीधे लेबर व सुपरवाइजर ऐप पर भेजें'
+                : 'Publish shift, safety, payroll, or urgent notices directly to Worker and Supervisor apps'}
+            </p>
+          </div>
+          <span className="text-xs font-mono text-slate-500 tabular-nums">
+            {notices.length} {lang === 'hi' ? 'सक्रिय' : 'active'}
+          </span>
+        </div>
+
+        <form onSubmit={handlePublishNotice} className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50/70 border border-slate-200 rounded-xl p-4">
+          <input
+            type="text"
+            required
+            value={noticeTitle}
+            onChange={(e) => setNoticeTitle(e.target.value)}
+            placeholder={lang === 'hi' ? 'नोटिस शीर्षक (जैसे: कल शिफ्ट 7:30 AM)' : 'Notice title (e.g., Shift starts 7:30 AM tomorrow)'}
+            className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm"
+          />
+          <div className="grid grid-cols-3 gap-2">
+            <select
+              value={noticeCategory}
+              onChange={(e) => setNoticeCategory(e.target.value as NoticeCategory)}
+              className="h-10 rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium"
+            >
+              <option value="general">{lang === 'hi' ? 'सामान्य' : 'General'}</option>
+              <option value="urgent">{lang === 'hi' ? 'अति आवश्यक' : 'Urgent'}</option>
+              <option value="safety">{lang === 'hi' ? 'सुरक्षा' : 'Safety'}</option>
+              <option value="shift">{lang === 'hi' ? 'शिफ्ट' : 'Shift'}</option>
+              <option value="payroll">{lang === 'hi' ? 'वेतन' : 'Payroll'}</option>
+            </select>
+            <select
+              value={noticeAudience}
+              onChange={(e) => setNoticeAudience(e.target.value as NoticeAudience)}
+              className="h-10 rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium"
+            >
+              <option value="all">{lang === 'hi' ? 'सभी' : 'Everyone'}</option>
+              <option value="workers">{lang === 'hi' ? 'केवल लेबर' : 'Workers'}</option>
+              <option value="supervisors">{lang === 'hi' ? 'केवल सुपरवाइजर' : 'Supervisors'}</option>
+            </select>
+            <select
+              value={noticeSite}
+              onChange={(e) => setNoticeSite(e.target.value)}
+              className="h-10 rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium"
+            >
+              <option value="all">{lang === 'hi' ? 'सभी साइट' : 'All Sites'}</option>
+              {siteRows.map((row) => (
+                <option key={row.siteId} value={row.siteId}>
+                  {row.siteName}
+                </option>
+              ))}
+            </select>
+          </div>
+          <textarea
+            required
+            rows={2}
+            value={noticeMsg}
+            onChange={(e) => setNoticeMsg(e.target.value)}
+            placeholder={lang === 'hi' ? 'पूरा संदेश लिखें...' : 'Write full announcement message...'}
+            className="md:col-span-2 rounded-xl border border-slate-200 bg-white p-3 text-sm"
+          />
+          <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-3">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={noticePinned}
+                onChange={(e) => setNoticePinned(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              <span>{lang === 'hi' ? 'शीर्ष पर पिन रखें' : 'Pin at top'}</span>
+            </label>
+            <button
+              type="submit"
+              className="min-h-[40px] px-5 rounded-xl bg-[#0F1B2D] hover:bg-[#1B2D47] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Megaphone className="w-3.5 h-3.5 text-amber-400" />
+              <span>{lang === 'hi' ? 'नोटिस प्रकाशित करें' : 'Publish Notice'}</span>
+            </button>
+          </div>
+          {noticeFeedback ? (
+            <p className="md:col-span-2 text-xs font-medium text-emerald-700">{noticeFeedback}</p>
+          ) : null}
+        </form>
+
+        {notices.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            {lang === 'hi' ? 'अभी कोई प्रकाशित नोटिस नहीं है।' : 'No active broadcast notices yet.'}
+          </p>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {notices.map((n) => (
+              <li key={n.id} className="py-3 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
+                      {n.category}
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-500">
+                      {n.audience} · {n.siteId}
+                    </span>
+                    <p className="text-sm font-semibold text-slate-900">{n.title}</p>
+                  </div>
+                  <p className="text-xs text-slate-600 mt-1">{n.message}</p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleTogglePin(n.id)}
+                    className={`p-2 rounded-lg border cursor-pointer ${
+                      n.pinned
+                        ? 'bg-amber-50 border-amber-300 text-amber-700'
+                        : 'border-slate-200 text-slate-400 hover:text-slate-700'
+                    }`}
+                    title={lang === 'hi' ? 'पिन बदलें' : 'Toggle pin'}
+                  >
+                    <Pin className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteNotice(n.id)}
+                    className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-red-700 cursor-pointer"
+                    title={lang === 'hi' ? 'हटाएं' : 'Delete'}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </div>
   );

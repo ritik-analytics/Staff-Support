@@ -50,6 +50,7 @@ import type {
   WorkerRequest,
 } from '../../types';
 import { LanguageSwitcher, ToastNotice } from '../ui/Primitives';
+import { NetworkStatusBar } from '../ui/NetworkStatusBar';
 import { SupervisorAttendanceView } from '../supervisor/SupervisorAttendanceView';
 import { SupervisorApprovalsView } from '../supervisor/SupervisorApprovalsView';
 import { SupervisorSafetyView } from '../supervisor/SupervisorSafetyView';
@@ -816,6 +817,8 @@ export function AdminShell({
             <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
           </div>
         </header>
+
+        <NetworkStatusBar lang={lang} />
 
         <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10">
           {renderModule()}

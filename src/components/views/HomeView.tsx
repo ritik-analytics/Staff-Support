@@ -21,6 +21,7 @@ import type {
   WorkerRequest,
 } from '../../types';
 import { formatINR, ImageWithFallback, StatusText } from '../ui/Primitives';
+import { NoticeBoardBanner } from '../ui/NoticeBoardBanner';
 
 export function HomeView({
   lang,
@@ -149,6 +150,9 @@ export function HomeView({
           </div>
         </div>
       </section>
+
+      {/* Live Admin Broadcast Notices */}
+      <NoticeBoardBanner lang={lang} role="worker" siteId={profile.siteId} />
 
       {/* Starter Seed Banner (only before first explicit user seed) */}
       {!profile.sampleSeeded ? (

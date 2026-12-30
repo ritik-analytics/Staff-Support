@@ -49,6 +49,7 @@ import {
 } from './lib/dataService';
 import { isAdminEmail } from './lib/supervisorService';
 import { APP_TEXT, getModuleLabel } from './lib/i18n';
+import { NetworkStatusBar } from './components/ui/NetworkStatusBar';
 import type {
   AppFlavor,
   AttendanceRecord,
@@ -1047,6 +1048,8 @@ function WorkforceAppInner() {
             <LanguageSwitcher lang={lang} onSelectLang={handleSelectLang} />
           </div>
         </header>
+
+        <NetworkStatusBar lang={lang} />
 
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10">
           {renderModule()}
