@@ -499,6 +499,7 @@ function WorkforceAppInner() {
           <ProfileView
             lang={lang}
             profile={profile}
+            userEmail={user.email || ''}
             requests={requests}
             onSubmitEditRequest={(field, reason) =>
               runAction(() =>
