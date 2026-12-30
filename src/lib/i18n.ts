@@ -8,10 +8,13 @@ export const APP_TEXT = {
     supervisorSubtitle: 'Site Operations & Live Sync',
     signInTitle: 'Workforce Support Portal',
     supervisorSignInTitle: 'Site Supervisor Portal',
+    adminSignInTitle: 'Admin Command Center',
     signInSubtitle:
       'Check attendance, salary slips, advance and urgent money requests, leave availability, safety PPE, confidential complaints, and your digital ID card.',
     supervisorSignInSubtitle:
       'Punch daily crew attendance and overtime, approve advance, urgent money and leave requests, issue safety PPE OTPs, resolve room tickets, and generate salary slips with live sync to SVR Labour.',
+    adminSignInSubtitle:
+      'Full organization control across all sites: workers, supervisors, HR accounts, attendance, payroll, PF/ESIC KYC, SLA escalations, confidential vault, geofences, and audit reports.',
     signInButton: 'Sign in with Google',
     signingIn: 'Signing in...',
     langLabel: 'हिन्दी',
@@ -108,10 +111,13 @@ export const APP_TEXT = {
     supervisorSubtitle: 'साइट संचालन व लाइव सिंक',
     signInTitle: 'लेबर सपोर्ट पोर्टल',
     supervisorSignInTitle: 'साइट सुपरवाइजर पोर्टल',
+    adminSignInTitle: 'एडमिन कमांड सेंटर (पूर्ण नियंत्रण)',
     signInSubtitle:
       'अपनी हाजिरी, सैलरी स्लिप, एडवांस व तत्काल सहायता, छुट्टी, सेफ्टी उपकरण, गोपनीय शिकायत और डिजिटल आईडी कार्ड एक जगह देखें।',
     supervisorSignInSubtitle:
       'लेबर की रोज़ की हाजिरी व ओवरटाइम दर्ज करें, एडवांस, तत्काल पैसे, छुट्टी व सेफ्टी OTP जारी करें, रूम समस्या सुलझाएं और सैलरी स्लिप बनाएं — सब कुछ Labour ऐप में लाइव दिखेगा।',
+    adminSignInSubtitle:
+      'सभी साइट्स का पूरा नियंत्रण: वर्कर, सुपरवाइजर, HR खाते, हाजिरी, सैलरी, PF/ESIC KYC, SLA एस्केलेशन, गोपनीय वॉल्ट, जिओफेंस और ऑडिट रिपोर्ट।',
     signInButton: 'Google से लॉगिन करें',
     signingIn: 'लॉगिन हो रहा है...',
     langLabel: 'EN',

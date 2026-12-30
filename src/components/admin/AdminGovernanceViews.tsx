@@ -247,6 +247,223 @@ export function AdminSupervisorsView({
           </div>
         )}
       </div>
+
+      <AdminHrAndGeofenceSection lang={lang} />
+    </div>
+  );
+}
+
+interface HrAccountRecord {
+  email: string;
+  fullName: string;
+  status: 'active' | 'revoked';
+}
+
+function AdminHrAndGeofenceSection({ lang }: { lang: Lang }) {
+  const [hrList, setHrList] = useState<HrAccountRecord[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('svr_hr_users_v1');
+      return raw ? (JSON.parse(raw) as HrAccountRecord[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [hrEmail, setHrEmail] = useState('');
+  const [hrName, setHrName] = useState('');
+
+  const [geoSiteId, setGeoSiteId] = useState('site_sector18_plant');
+  const [geoSiteName, setGeoSiteName] = useState('SVR Sector 18 Industrial Plant');
+  const [geoLat, setGeoLat] = useState('28.4946');
+  const [geoLng, setGeoLng] = useState('77.0895');
+  const [geoRadius, setGeoRadius] = useState('500');
+  const [geoMsg, setGeoMsg] = useState('');
+
+  const saveHrUsers = (next: HrAccountRecord[]) => {
+    setHrList(next);
+    try {
+      window.localStorage.setItem('svr_hr_users_v1', JSON.stringify(next));
+    } catch {
+      // Ignore quota errors
+    }
+  };
+
+  const handleAddHr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const norm = hrEmail.trim().toLowerCase();
+    if (!norm) return;
+    const entry: HrAccountRecord = {
+      email: norm,
+      fullName: hrName.trim() || 'HR Officer',
+      status: 'active',
+    };
+    const next = [...hrList.filter((h) => h.email !== norm), entry];
+    saveHrUsers(next);
+    setHrEmail('');
+    setHrName('');
+    try {
+      const { doc, serverTimestamp, setDoc } = await import('firebase/firestore');
+      const { db } = await import('../../lib/firebase');
+      await setDoc(doc(db, 'hrUsers', norm), { ...entry, updatedAt: serverTimestamp() }, { merge: true });
+    } catch {
+      // Gracefully stays saved locally until upgraded firestore.rules deploy
+    }
+  };
+
+  const handleToggleHr = async (entry: HrAccountRecord) => {
+    const updated: HrAccountRecord = {
+      ...entry,
+      status: entry.status === 'active' ? 'revoked' : 'active',
+    };
+    saveHrUsers(hrList.map((h) => (h.email === entry.email ? updated : h)));
+    try {
+      const { doc, serverTimestamp, setDoc } = await import('firebase/firestore');
+      const { db } = await import('../../lib/firebase');
+      await setDoc(doc(db, 'hrUsers', entry.email), { ...updated, updatedAt: serverTimestamp() }, { merge: true });
+    } catch {
+      // Fallback saved locally
+    }
+  };
+
+  const handleSaveGeofence = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const fence = {
+      siteId: geoSiteId.trim() || 'site_sector18_plant',
+      siteName: geoSiteName.trim() || geoSiteId.trim(),
+      latitude: Number(geoLat) || 28.4946,
+      longitude: Number(geoLng) || 77.0895,
+      radiusMeters: Math.max(50, Number(geoRadius) || 500),
+    };
+    const { saveSiteGeofence } = await import('../../lib/geofence');
+    saveSiteGeofence(fence);
+    try {
+      const { doc, serverTimestamp, setDoc } = await import('firebase/firestore');
+      const { db } = await import('../../lib/firebase');
+      await setDoc(doc(db, 'siteGeofences', fence.siteId), { ...fence, updatedAt: serverTimestamp() }, { merge: true });
+    } catch {
+      // Local fallback active immediately
+    }
+    setGeoMsg(lang === 'hi' ? 'साइट GPS जिओफेंस सेव हो गया!' : 'Site GPS geofence saved!');
+    window.setTimeout(() => setGeoMsg(''), 2500);
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      {/* Dedicated HR Officer Access */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+        <h3 className="text-base font-bold text-slate-900">
+          {lang === 'hi' ? 'HR अधिकारी एक्सेस कंट्रोल (HR Accounts)' : 'Dedicated HR Officer Accounts'}
+        </h3>
+        <form onSubmit={handleAddHr} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <input
+            type="email"
+            required
+            value={hrEmail}
+            onChange={(e) => setHrEmail(e.target.value)}
+            placeholder="hr@svrengineering.com"
+            className="h-10 rounded-xl border border-slate-200 px-3 text-sm"
+          />
+          <input
+            type="text"
+            required
+            value={hrName}
+            onChange={(e) => setHrName(e.target.value)}
+            placeholder={lang === 'hi' ? 'HR नाम' : 'HR Officer Name'}
+            className="h-10 rounded-xl border border-slate-200 px-3 text-sm"
+          />
+          <button
+            type="submit"
+            className="sm:col-span-2 min-h-[40px] rounded-xl bg-[#0F1B2D] text-white text-xs font-semibold hover:bg-[#1B2D47] cursor-pointer"
+          >
+            {lang === 'hi' ? 'HR अधिकारी जोड़ें / सक्रिय करें' : 'Add / Activate HR Officer'}
+          </button>
+        </form>
+        {hrList.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            {lang === 'hi' ? 'अभी कोई अतिरिक्त HR खाता नहीं जुड़ा है।' : 'No dedicated HR accounts added yet.'}
+          </p>
+        ) : (
+          <ul className="divide-y divide-slate-100 text-xs">
+            {hrList.map((h) => (
+              <li key={h.email} className="py-2.5 flex items-center justify-between gap-2">
+                <div>
+                  <p className="font-semibold text-slate-900">{h.fullName}</p>
+                  <p className="text-slate-500">{h.email}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleToggleHr(h)}
+                  className={`min-h-[30px] px-2.5 rounded-lg font-semibold cursor-pointer border ${
+                    h.status === 'active'
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : 'bg-red-50 text-red-700 border-red-200'
+                  }`}
+                >
+                  {h.status === 'active' ? (lang === 'hi' ? 'सक्रिय' : 'Active') : lang === 'hi' ? 'बंद' : 'Revoked'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {/* Site GPS Geofence Control */}
+      <form onSubmit={handleSaveGeofence} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5">
+        <h3 className="text-base font-bold text-slate-900">
+          {lang === 'hi' ? 'साइट GPS जिओफेंस नियंत्रण' : 'Site GPS Geofence Settings'}
+        </h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <input
+            type="text"
+            required
+            value={geoSiteId}
+            onChange={(e) => setGeoSiteId(e.target.value)}
+            placeholder="site_sector18_plant"
+            className="h-10 rounded-xl border border-slate-200 px-3 text-xs tabular-nums"
+          />
+          <input
+            type="text"
+            required
+            value={geoSiteName}
+            onChange={(e) => setGeoSiteName(e.target.value)}
+            placeholder="Site Name"
+            className="h-10 rounded-xl border border-slate-200 px-3 text-xs"
+          />
+          <input
+            type="text"
+            required
+            value={geoLat}
+            onChange={(e) => setGeoLat(e.target.value)}
+            placeholder="Latitude"
+            className="h-10 rounded-xl border border-slate-200 px-3 text-xs tabular-nums"
+          />
+          <input
+            type="text"
+            required
+            value={geoLng}
+            onChange={(e) => setGeoLng(e.target.value)}
+            placeholder="Longitude"
+            className="h-10 rounded-xl border border-slate-200 px-3 text-xs tabular-nums"
+          />
+          <input
+            type="number"
+            min={50}
+            max={5000}
+            value={geoRadius}
+            onChange={(e) => setGeoRadius(e.target.value)}
+            placeholder="Radius (m)"
+            className="sm:col-span-2 h-10 rounded-xl border border-slate-200 px-3 text-xs tabular-nums"
+          />
+        </div>
+        <div className="flex items-center gap-3">
+          <button
+            type="submit"
+            className="min-h-[40px] px-4 rounded-xl bg-[#0F1B2D] text-white text-xs font-semibold hover:bg-[#1B2D47] cursor-pointer"
+          >
+            {lang === 'hi' ? 'जिओफेंस सेव करें' : 'Save Geofence'}
+          </button>
+          {geoMsg ? <span className="text-xs font-semibold text-emerald-700">{geoMsg}</span> : null}
+        </div>
+      </form>
     </div>
   );
 }

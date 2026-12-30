@@ -86,7 +86,11 @@ import {
 } from './components/views/MoreModulesViews';
 
 const APP_FLAVOR: AppFlavor =
-  import.meta.env.VITE_APP_FLAVOR === 'supervisor' ? 'supervisor' : 'labour';
+  import.meta.env.VITE_APP_FLAVOR === 'admin'
+    ? 'admin'
+    : import.meta.env.VITE_APP_FLAVOR === 'supervisor'
+      ? 'supervisor'
+      : 'labour';
 
 const NAV_GROUPS: Array<{
   titleEn: string;
@@ -225,6 +229,12 @@ function WorkforceAppInner() {
         setAuthReady(true);
         return;
       }
+      if (APP_FLAVOR === 'admin') {
+        setPortalMode('admin');
+        setLoadingData(false);
+        setAuthReady(true);
+        return;
+      }
       if (APP_FLAVOR === 'supervisor') {
         setPortalMode('supervisor');
         setLoadingData(false);
@@ -245,7 +255,6 @@ function WorkforceAppInner() {
 
   useEffect(() => {
     if (
-      APP_FLAVOR === 'labour' &&
       portalMode === 'labour' &&
       user?.emailVerified &&
       !profile &&
@@ -256,7 +265,6 @@ function WorkforceAppInner() {
   }, [portalMode, user, profile, loadingData, bootstrapWorkerProfile]);
 
   const activeWorkerUid =
-    APP_FLAVOR === 'labour' &&
     portalMode === 'labour' &&
     user?.emailVerified &&
     profile?.ownerId
@@ -337,7 +345,10 @@ function WorkforceAppInner() {
     if (refreshed && refreshed.emailVerified) {
       await refreshed.getIdToken(true);
       setUser(refreshed);
-      if (APP_FLAVOR === 'supervisor') {
+      if (APP_FLAVOR === 'admin') {
+        setPortalMode('admin');
+        setAuthReady(true);
+      } else if (APP_FLAVOR === 'supervisor') {
         setPortalMode('supervisor');
         setAuthReady(true);
       } else if (isAdminEmail(refreshed.email)) {
@@ -425,7 +436,7 @@ function WorkforceAppInner() {
     );
   }
 
-  if (APP_FLAVOR === 'labour' && isAdmin && portalMode === 'admin') {
+  if ((APP_FLAVOR === 'admin' || isAdmin) && portalMode === 'admin') {
     return (
       <AdminShell
         user={user}
@@ -448,10 +459,10 @@ function WorkforceAppInner() {
         onSelectLang={handleSelectLang}
         onLogout={handleLogout}
         onSwitchToAdminView={
-          APP_FLAVOR === 'labour' && isAdmin ? () => setPortalMode('admin') : undefined
+          isAdmin ? () => setPortalMode('admin') : undefined
         }
         onSwitchToWorkerView={
-          APP_FLAVOR === 'labour' ? () => setPortalMode('labour') : undefined
+          APP_FLAVOR !== 'supervisor' ? () => setPortalMode('labour') : undefined
         }
       />
     );

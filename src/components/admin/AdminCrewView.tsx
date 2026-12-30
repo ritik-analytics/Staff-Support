@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { Download, Edit3, Plus, Search, Trash2, Users } from 'lucide-react';
+import { Download, Edit3, Eye, Plus, Search, Trash2, Users } from 'lucide-react';
 import type { Lang, SiteRosterEntry, WorkerProfile } from '../../types';
-import { formatINR, SectionHeader } from '../ui/Primitives';
+import { BottomSheet, formatINR, SectionHeader } from '../ui/Primitives';
 
 export function AdminCrewView({
   lang,
@@ -87,6 +87,27 @@ export function AdminCrewView({
   const [editRoom, setEditRoom] = useState('');
   const [editTeam, setEditTeam] = useState('');
   const [editLeave, setEditLeave] = useState('');
+
+  const [kycWorker, setKycWorker] = useState<WorkerProfile | null>(null);
+  const [kycExt, setKycExt] = useState<Record<string, unknown> | null>(null);
+
+  const openKycView = async (w: WorkerProfile) => {
+    setKycWorker(w);
+    setKycExt(null);
+    try {
+      const { doc, getDoc } = await import('firebase/firestore');
+      const { db } = await import('../../lib/firebase');
+      const snap = await getDoc(doc(db, 'workers', w.ownerId, 'privateProfile', 'kyc'));
+      if (snap.exists()) {
+        setKycExt(snap.data() as Record<string, unknown>);
+        return;
+      }
+    } catch {
+      // Fallback to local extended profile if cloud rules pending deploy
+    }
+    const { loadExtendedProfile } = await import('../../lib/employeeProfileStore');
+    setKycExt(loadExtendedProfile(w.ownerId, w) as unknown as Record<string, unknown>);
+  };
 
   const filteredWorkers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -596,15 +617,25 @@ export function AdminCrewView({
                     <td className="py-3 px-4 text-right font-mono tabular-nums text-xs font-semibold text-slate-900">
                       {w.leaveBalance}d
                     </td>
-                    <td className="py-3 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(w)}
-                        className="min-h-[36px] px-3 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>{lang === 'hi' ? 'बदलें' : 'Edit'}</span>
-                      </button>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void openKycView(w)}
+                          className="min-h-[36px] px-2.5 rounded-lg border border-amber-200 bg-amber-50 text-xs font-semibold text-amber-900 hover:bg-amber-100 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>KYC</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(w)}
+                          className="min-h-[36px] px-3 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-100 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>{lang === 'hi' ? 'बदलें' : 'Edit'}</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -661,6 +692,44 @@ export function AdminCrewView({
           </ul>
         )}
       </div>
+
+      {/* Admin Full Worker Profile / KYC / PF / ESIC Viewer */}
+      <BottomSheet
+        open={Boolean(kycWorker)}
+        title={
+          kycWorker
+            ? `${kycWorker.fullName} · ${lang === 'hi' ? 'पूर्ण कर्मचारी KYC' : 'Full Employee KYC'}`
+            : ''
+        }
+        onClose={() => setKycWorker(null)}
+      >
+        {kycWorker ? (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-2.5 bg-slate-50 rounded-xl p-3 border border-slate-200">
+              <div><span className="text-slate-500 block">Labour ID</span><strong className="tabular-nums">{kycWorker.employeeCode}</strong></div>
+              <div><span className="text-slate-500 block">Site</span><strong>{kycWorker.siteName}</strong></div>
+              <div><span className="text-slate-500 block">Mobile</span><strong className="tabular-nums">{kycWorker.mobile}</strong></div>
+              <div><span className="text-slate-500 block">Father</span><strong>{kycWorker.fatherName}</strong></div>
+              <div><span className="text-slate-500 block">Wage / OT</span><strong className="tabular-nums">{formatINR(kycWorker.dailyWage)}/d · {formatINR(kycWorker.otRatePerHour)}/h</strong></div>
+              <div><span className="text-slate-500 block">Blood / Room</span><strong>{kycWorker.bloodGroup} · {kycWorker.roomNumber}</strong></div>
+              <div><span className="text-slate-500 block">Emergency</span><strong className="tabular-nums">{kycWorker.emergencyContactName} ({kycWorker.emergencyContactPhone})</strong></div>
+              <div><span className="text-slate-500 block">Bank</span><strong>{kycWorker.bankName} · {kycWorker.bankAccountMasked}</strong></div>
+            </div>
+            {kycExt ? (
+              <div className="grid grid-cols-2 gap-2.5 bg-amber-50/60 rounded-xl p-3 border border-amber-200">
+                <div><span className="text-slate-500 block">UAN (EPFO)</span><strong className="tabular-nums">{String(kycExt.uanNumber || '—')}</strong></div>
+                <div><span className="text-slate-500 block">PF Member ID</span><strong className="tabular-nums">{String(kycExt.pfMemberId || '—')}</strong></div>
+                <div><span className="text-slate-500 block">ESIC IP No.</span><strong className="tabular-nums">{String(kycExt.esicNumber || '—')}</strong></div>
+                <div><span className="text-slate-500 block">IFSC Code</span><strong className="tabular-nums">{String(kycExt.bankIfsc || '—')}</strong></div>
+                <div><span className="text-slate-500 block">Aadhaar</span><strong className="tabular-nums">{String(kycExt.aadhaarNumber || '—')}</strong></div>
+                <div><span className="text-slate-500 block">PAN</span><strong className="tabular-nums">{String(kycExt.panNumber || '—')}</strong></div>
+                <div className="col-span-2"><span className="text-slate-500 block">Permanent Address</span><strong>{String(kycExt.permanentAddress || '—')}</strong></div>
+                <div className="col-span-2"><span className="text-slate-500 block">Family / Nominees</span><strong>{Array.isArray(kycExt.familyMembers) ? `${kycExt.familyMembers.length} member(s)` : '—'}</strong></div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </BottomSheet>
     </div>
   );
 }

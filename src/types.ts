@@ -1,6 +1,6 @@
 export type Lang = 'hi' | 'en';
 
-export type AppFlavor = 'labour' | 'supervisor';
+export type AppFlavor = 'labour' | 'supervisor' | 'admin';
 
 export type PortalMode = 'labour' | 'supervisor' | 'admin';
 

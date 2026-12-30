@@ -105,6 +105,7 @@ export function LoginScreen({
     else if (next !== lang) onToggleLang();
   };
   const isSupervisorApp = flavor === 'supervisor';
+  const isAdminApp = flavor === 'admin';
   const [mode, setMode] = useState<AuthMode>('signin');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -114,8 +115,12 @@ export function LoginScreen({
   const [err, setErr] = useState('');
   const [info, setInfo] = useState('');
   const t = APP_TEXT[lang];
-  const brandLabel = isSupervisorApp ? t.supervisorBrand : t.brand;
-  const subBrandLabel = isSupervisorApp ? t.supervisorSubtitle : t.appTitle;
+  const brandLabel = isAdminApp ? t.adminBrand : isSupervisorApp ? t.supervisorBrand : t.brand;
+  const subBrandLabel = isAdminApp
+    ? t.adminSubtitle
+    : isSupervisorApp
+      ? t.supervisorSubtitle
+      : t.appTitle;
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
@@ -256,10 +261,18 @@ export function LoginScreen({
                 {brandLabel} · {subBrandLabel}
               </p>
               <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-balance leading-[1.12] max-w-xl">
-                {isSupervisorApp ? t.supervisorSignInTitle : t.signInTitle}
+                {isAdminApp
+                  ? t.adminSignInTitle
+                  : isSupervisorApp
+                    ? t.supervisorSignInTitle
+                    : t.signInTitle}
               </h1>
               <p className="text-sm sm:text-base text-slate-200 mt-3 max-w-lg leading-relaxed">
-                {isSupervisorApp ? t.supervisorSignInSubtitle : t.signInSubtitle}
+                {isAdminApp
+                  ? t.adminSignInSubtitle
+                  : isSupervisorApp
+                    ? t.supervisorSignInSubtitle
+                    : t.signInSubtitle}
               </p>
             </div>
           </div>
@@ -269,13 +282,17 @@ export function LoginScreen({
               <div className="flex items-center gap-2 text-xs font-medium text-slate-500 mb-4">
                 <Lock className="w-3.5 h-3.5 text-slate-500" />
                 <span>
-                  {isSupervisorApp
+                  {isAdminApp
                     ? lang === 'hi'
-                      ? 'सुपरवाइजर व एडमिन पोर्टल · साइट सिंक'
-                      : 'Supervisor & Admin Portal · Site Sync'
-                    : lang === 'hi'
-                      ? 'सुरक्षित कर्मचारी लॉगिन · निजी डेटा'
-                      : 'Private Worker Account · Secure Access'}
+                      ? 'अधिकृत एडमिन कंट्रोल · पूर्ण एक्सेस'
+                      : 'Authorized Admin Control · Full Access'
+                    : isSupervisorApp
+                      ? lang === 'hi'
+                        ? 'सुपरवाइजर व एडमिन पोर्टल · साइट सिंक'
+                        : 'Supervisor & Admin Portal · Site Sync'
+                      : lang === 'hi'
+                        ? 'सुरक्षित कर्मचारी लॉगिन · निजी डेटा'
+                        : 'Private Worker Account · Secure Access'}
                 </span>
               </div>
 
@@ -520,7 +537,8 @@ export function VerifyEmailScreen({
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const t = APP_TEXT[lang];
-  const brandLabel = flavor === 'supervisor' ? t.supervisorBrand : t.brand;
+  const brandLabel =
+    flavor === 'admin' ? t.adminBrand : flavor === 'supervisor' ? t.supervisorBrand : t.brand;
 
   const handleCheck = async () => {
     setErr('');
