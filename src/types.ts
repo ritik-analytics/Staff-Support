@@ -37,7 +37,8 @@ export type AdminModuleId =
   | 'admin_crew'
   | 'admin_salary'
   | 'admin_supervisors'
-  | 'admin_confidential';
+  | 'admin_confidential'
+  | 'admin_sla_audit';
 
 export type RequestType =
   | 'advance'

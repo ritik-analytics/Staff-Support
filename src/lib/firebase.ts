@@ -13,9 +13,13 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export const WORKER_AVATAR_URL = '/src/assets/images/worker_avatar_1798340207259.jpg';
-export const SITE_HERO_BANNER_URL = '/src/assets/images/site_hero_banner_1798340205563.jpg';
-export const PPE_KIT_BANNER_URL = '/src/assets/images/ppe_kit_banner_1798340207490.jpg';
+import workerAvatarImg from '../assets/images/worker_avatar_1798340207259.jpg';
+import siteHeroBannerImg from '../assets/images/site_hero_banner_1798340205563.jpg';
+import ppeKitBannerImg from '../assets/images/ppe_kit_banner_1798340207490.jpg';
+
+export const WORKER_AVATAR_URL = workerAvatarImg;
+export const SITE_HERO_BANNER_URL = siteHeroBannerImg;
+export const PPE_KIT_BANNER_URL = ppeKitBannerImg;
 
 export enum OperationType {
   CREATE = 'create',

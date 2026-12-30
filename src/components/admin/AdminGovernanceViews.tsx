@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react';
+import { Download, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react';
+import { downloadCsv } from '../../lib/adminService';
 import type {
   ConfidentialComplaint,
   Lang,
@@ -275,11 +276,36 @@ export function AdminConfidentialVaultView({
   return (
     <div className="space-y-5">
       <SectionHeader
-        title={lang === 'hi' ? 'अधिकृत अधिकारी गोपनीय वॉल्ट' : 'Authorized Officer Confidential Vault'}
+        title={lang === 'hi' ? 'अधिकृत अधिकारी गोपनीय वॉल्ट (HR / Admin)' : 'Authorized Officer Confidential Vault (HR / Admin)'}
         subtitle={
           lang === 'hi'
-            ? 'ये शिकायतें सभी सुपरवाइजरों से 100% गुप्त रखी जाती हैं — केवल Admin (rk9407910@gmail.com) देख व हल कर सकता है'
-            : 'Strictly isolated from all Supervisors — visible and actionable only by Authorized Admin'
+            ? 'ये शिकायतें सभी सुपरवाइजरों से 100% गुप्त रखी जाती हैं — केवल अधिकृत HR / Admin देख व हल कर सकते हैं'
+            : 'Strictly isolated from all Supervisors — visible and actionable only by Authorized HR / Admin'
+        }
+        action={
+          <button
+            type="button"
+            onClick={() =>
+              downloadCsv(
+                `svr-confidential-register-${new Date().toISOString().slice(0, 10)}.csv`,
+                ['Tracking Code', 'Category', 'Status', 'Retaliation Protection', 'Evidence Type', 'Evidence Name', 'Officer Note', 'Description'],
+                confidentialComplaints.map((c) => [
+                  c.trackingCode,
+                  c.category,
+                  c.status,
+                  c.retaliationProtectionRequested ? 'YES' : 'NO',
+                  c.evidenceType,
+                  c.evidenceName,
+                  c.officerNote,
+                  c.description,
+                ])
+              )
+            }
+            className="min-h-[38px] px-3.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{lang === 'hi' ? 'रजिस्टर CSV' : 'Export Register CSV'}</span>
+          </button>
         }
       />
 

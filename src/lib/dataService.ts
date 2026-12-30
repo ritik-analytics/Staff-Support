@@ -754,6 +754,21 @@ export async function createConfidentialComplaint(input: {
   }
 }
 
+export async function escalateGeneralComplaint(
+  ownerId: string,
+  complaintId: string
+): Promise<void> {
+  const path = `workers/${ownerId}/complaints/${complaintId}`;
+  try {
+    await updateDoc(doc(db, 'workers', ownerId, 'complaints', complaintId), {
+      status: 'escalated',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function markNotificationRead(ownerId: string, notifId: string): Promise<void> {
   const path = `workers/${ownerId}/notifications/${notifId}`;
   try {

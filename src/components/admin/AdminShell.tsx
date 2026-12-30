@@ -7,6 +7,7 @@ import {
   Download,
   Globe,
   HardHat,
+  History,
   LayoutDashboard,
   LayoutGrid,
   LogOut,
@@ -56,6 +57,7 @@ import { SupervisorSalaryView } from '../supervisor/SupervisorSalaryView';
 import { AdminOverviewView } from './AdminOverviewView';
 import { AdminCrewView } from './AdminCrewView';
 import { AdminConfidentialVaultView, AdminSupervisorsView } from './AdminGovernanceViews';
+import { AdminSlaAndAuditView } from './AdminSlaAndAuditView';
 
 export function AdminShell({
   user,
@@ -387,6 +389,7 @@ export function AdminShell({
       items: [
         { id: 'admin_supervisors', icon: ShieldCheck },
         { id: 'admin_confidential', icon: ShieldAlert, badge: openConfidentialCount },
+        { id: 'admin_sla_audit', icon: History },
       ],
     },
   ];
@@ -466,6 +469,7 @@ export function AdminShell({
                   : 'Request updated and synced live.'
               )
             }
+            actorLabel={user.email || 'Admin'}
             onResolveComplaint={(input) =>
               runAction(
                 () =>
@@ -570,6 +574,40 @@ export function AdminShell({
               runAction(
                 () => updateConfidentialStatus(id, status, officerNote),
                 lang === 'hi' ? 'गोपनीय शिकायत स्थिति अपडेट हुई।' : 'Confidential complaint updated.'
+              )
+            }
+          />
+        );
+      case 'admin_sla_audit':
+        return (
+          <AdminSlaAndAuditView
+            lang={lang}
+            adminEmail={user.email || 'admin'}
+            workers={scopedWorkers}
+            attendance={scopedAttendance}
+            requests={scopedRequests}
+            complaints={scopedComplaints}
+            confidentialComplaints={confidentialComplaints}
+            onProcessRequest={(input) =>
+              runAction(
+                () => processWorkerRequest(input),
+                lang === 'hi'
+                  ? 'एडमिन टेकओवर के साथ अनुरोध अपडेट हुआ।'
+                  : 'Request updated via Admin takeover.'
+              )
+            }
+            onEscalateRequest={(req) =>
+              runAction(
+                () =>
+                  processWorkerRequest({
+                    worker: workers.find((w) => w.ownerId === req.ownerId),
+                    request: req,
+                    nextStatus: 'escalated',
+                    adminNote: `[FWD:ADMIN] Auto-escalated by SLA engine (unforwarded past deadline).`,
+                  }),
+                lang === 'hi'
+                  ? 'ओवरड्यू अनुरोध एडमिन को एस्केलेट हुआ।'
+                  : 'Overdue request escalated to Admin.'
               )
             }
           />

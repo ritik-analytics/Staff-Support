@@ -41,6 +41,7 @@ import {
   createGeneralComplaint,
   createWorkerRequest,
   ensureWorkerProfile,
+  escalateGeneralComplaint,
   escalateWorkerRequest,
   markNotificationRead,
   seedStarterSiteData,
@@ -480,9 +481,10 @@ function WorkforceAppInner() {
         return (
           <AttendanceView
             lang={lang}
+            profile={profile}
             attendance={attendance}
             requests={requests}
-            onSubmitCorrection={(date, reason) =>
+            onSubmitCorrection={(date, reason, attachmentName) =>
               runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
@@ -494,8 +496,30 @@ function WorkforceAppInner() {
                   category: 'attendance_correction',
                   targetDate: date,
                   reason,
+                  attachmentName: attachmentName || '',
                   slaHours: 24,
                 })
+              )
+            }
+            onSubmitSelfPunch={({ action, date, timeLabel, gps, attachmentName }) =>
+              runAction(
+                () =>
+                  createWorkerRequest({
+                    ownerId: user.uid,
+                    siteId: profile.siteId,
+                    workerName: profile.fullName,
+                    teamId: profile.teamId,
+                    requestType: 'attendance_correction',
+                    title: `${action === 'punch_in' ? 'GPS Selfie Punch-In' : 'GPS Selfie Punch-Out'} (${timeLabel})`,
+                    category: action === 'punch_in' ? 'self_punch_in' : 'self_punch_out',
+                    targetDate: date,
+                    reason: `${action === 'punch_in' ? 'PUNCH-IN' : 'PUNCH-OUT'} @ ${timeLabel} | Site: ${profile.siteName} | GPS: ${gps.latitude}, ${gps.longitude} (±${gps.accuracyMeters}m)`,
+                    attachmentName,
+                    slaHours: 4,
+                  }),
+                lang === 'hi'
+                  ? 'GPS + सेल्फी पंच सुपरवाइजर वेरिफिकेशन हेतु भेजा गया!'
+                  : 'GPS + Selfie punch submitted for supervisor verification!'
               )
             }
           />
@@ -531,7 +555,7 @@ function WorkforceAppInner() {
             mode="advance"
             lang={lang}
             requests={requests}
-            onCreateAdvance={(amount, reason) =>
+            onCreateAdvance={(amount, reason, attachmentName) =>
               runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
@@ -543,7 +567,8 @@ function WorkforceAppInner() {
                   category: 'advance',
                   amount,
                   reason,
-                  slaHours: 48,
+                  attachmentName: attachmentName || '',
+                  slaHours: 4,
                 })
               )
             }
@@ -569,7 +594,7 @@ function WorkforceAppInner() {
             lang={lang}
             requests={requests}
             onCreateAdvance={async () => {}}
-            onCreateUrgent={(amount, category, reason) =>
+            onCreateUrgent={(amount, category, reason, attachmentName) =>
               runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
@@ -581,6 +606,7 @@ function WorkforceAppInner() {
                   category,
                   amount,
                   reason,
+                  attachmentName: attachmentName || '',
                   isEmergency: true,
                   slaHours: 1,
                 })
@@ -698,6 +724,12 @@ function WorkforceAppInner() {
                 lang === 'hi'
                   ? 'गोपनीय शिकायत सीधे अधिकृत कंपनी अधिकारी को भेजी गई।'
                   : 'Confidential complaint routed directly to Authorized Officer.'
+              )
+            }
+            onEscalateGeneral={(complaintId) =>
+              runAction(
+                () => escalateGeneralComplaint(user.uid, complaintId),
+                lang === 'hi' ? 'शिकायत एडमिन को एस्केलेट की गई।' : 'Complaint escalated to Admin.'
               )
             }
           />
