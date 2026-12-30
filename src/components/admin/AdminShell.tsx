@@ -49,7 +49,7 @@ import type {
   WorkerProfile,
   WorkerRequest,
 } from '../../types';
-import { ToastNotice } from '../ui/Primitives';
+import { LanguageSwitcher, ToastNotice } from '../ui/Primitives';
 import { SupervisorAttendanceView } from '../supervisor/SupervisorAttendanceView';
 import { SupervisorApprovalsView } from '../supervisor/SupervisorApprovalsView';
 import { SupervisorSafetyView } from '../supervisor/SupervisorSafetyView';
@@ -63,6 +63,7 @@ export function AdminShell({
   user,
   lang,
   onToggleLang,
+  onSelectLang,
   onLogout,
   onSwitchToSupervisorView,
   onSwitchToWorkerView,
@@ -70,10 +71,15 @@ export function AdminShell({
   user: User;
   lang: Lang;
   onToggleLang: () => void;
+  onSelectLang?: (next: Lang) => void;
   onLogout: () => Promise<void>;
   onSwitchToSupervisorView: () => void;
   onSwitchToWorkerView: () => void;
 }) {
+  const chooseLang = (next: Lang) => {
+    if (onSelectLang) onSelectLang(next);
+    else if (next !== lang) onToggleLang();
+  };
   const isAdmin = isAdminEmail(user.email);
   const t = APP_TEXT[lang];
 
@@ -708,14 +714,7 @@ export function AdminShell({
           <Building2 className="w-3.5 h-3.5 text-slate-500" />
           <span>{lang === 'hi' ? 'SVR Labour व्यू' : 'Open Worker View'}</span>
         </button>
-        <button
-          type="button"
-          onClick={onToggleLang}
-          className="w-full min-h-[38px] px-3 rounded-xl flex items-center gap-2 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-        >
-          <Globe className="w-3.5 h-3.5 text-slate-500" />
-          <span>{lang === 'hi' ? 'English' : 'हिन्दी'}</span>
-        </button>
+        <LanguageSwitcher lang={lang} onSelectLang={chooseLang} fullWidth />
         <button
           type="button"
           onClick={onLogout}
@@ -769,7 +768,8 @@ export function AdminShell({
               {getModuleLabel(activeModule, lang)}
             </span>
           </div>
-          <div className="shrink-0">
+          <div className="shrink-0 flex items-center gap-3">
+            <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
             <button
               type="button"
               onClick={
@@ -813,13 +813,7 @@ export function AdminShell({
             <span className="text-base font-semibold text-[#0F1B2D] truncate">
               {getModuleLabel(activeModule, lang)}
             </span>
-            <button
-              type="button"
-              onClick={onToggleLang}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0"
-            >
-              {t.langLabel}
-            </button>
+            <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
           </div>
         </header>
 

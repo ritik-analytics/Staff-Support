@@ -199,3 +199,48 @@ export function ToastNotice({
 export function formatINR(value: number): string {
   return `₹${Math.round(value).toLocaleString('en-IN')}`;
 }
+
+export function LanguageSwitcher({
+  lang,
+  onSelectLang,
+  fullWidth = false,
+}: {
+  lang: Lang;
+  onSelectLang: (next: Lang) => void;
+  fullWidth?: boolean;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label="Language selection"
+      className={`inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 shrink-0 ${
+        fullWidth ? 'w-full grid grid-cols-2' : ''
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => onSelectLang('en')}
+        aria-pressed={lang === 'en'}
+        className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+          lang === 'en'
+            ? 'bg-[#0F1B2D] text-white shadow-sm'
+            : 'text-slate-600 hover:text-slate-900'
+        }`}
+      >
+        English
+      </button>
+      <button
+        type="button"
+        onClick={() => onSelectLang('hi')}
+        aria-pressed={lang === 'hi'}
+        className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+          lang === 'hi'
+            ? 'bg-[#0F1B2D] text-white shadow-sm'
+            : 'text-slate-600 hover:text-slate-900'
+        }`}
+      >
+        हिन्दी
+      </button>
+    </div>
+  );
+}

@@ -15,12 +15,13 @@ import {
 import { SITE_HERO_BANNER_URL } from '../lib/firebase';
 import { APP_TEXT } from '../lib/i18n';
 import type { AppFlavor, Lang } from '../types';
-import { ImageWithFallback } from './ui/Primitives';
+import { ImageWithFallback, LanguageSwitcher } from './ui/Primitives';
 
 export interface LoginScreenProps {
   lang: Lang;
   flavor?: AppFlavor;
   onToggleLang: () => void;
+  onSelectLang?: (next: Lang) => void;
   onGoogleSignIn: () => Promise<void>;
   onEmailSignIn: (email: string, password: string) => Promise<void>;
   onEmailSignUp: (fullName: string, email: string, password: string) => Promise<void>;
@@ -93,11 +94,16 @@ export function LoginScreen({
   lang,
   flavor = 'labour',
   onToggleLang,
+  onSelectLang,
   onGoogleSignIn,
   onEmailSignIn,
   onEmailSignUp,
   onPasswordReset,
 }: LoginScreenProps) {
+  const chooseLang = (next: Lang) => {
+    if (onSelectLang) onSelectLang(next);
+    else if (next !== lang) onToggleLang();
+  };
   const isSupervisorApp = flavor === 'supervisor';
   const [mode, setMode] = useState<AuthMode>('signin');
   const [fullName, setFullName] = useState('');
@@ -231,14 +237,7 @@ export function LoginScreen({
           <span className="text-lg font-bold tracking-tight text-[#0F1B2D] whitespace-nowrap shrink-0">
             {brandLabel}
           </span>
-          <button
-            type="button"
-            onClick={onToggleLang}
-            className="inline-flex items-center gap-2 min-h-[44px] px-3.5 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Globe className="w-4 h-4 text-slate-600" />
-            <span>{t.langLabel}</span>
-          </button>
+          <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
         </div>
       </header>
 
@@ -499,6 +498,7 @@ export function VerifyEmailScreen({
   flavor = 'labour',
   email,
   onToggleLang,
+  onSelectLang,
   onCheckVerified,
   onResend,
   onLogout,
@@ -507,10 +507,15 @@ export function VerifyEmailScreen({
   flavor?: AppFlavor;
   email: string;
   onToggleLang: () => void;
+  onSelectLang?: (next: Lang) => void;
   onCheckVerified: () => Promise<boolean>;
   onResend: () => Promise<void>;
   onLogout: () => Promise<void>;
 }) {
+  const chooseLang = (next: Lang) => {
+    if (onSelectLang) onSelectLang(next);
+    else if (next !== lang) onToggleLang();
+  };
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -560,14 +565,7 @@ export function VerifyEmailScreen({
       <header className="w-full pt-safe bg-[#F6F7F9]">
         <div className="w-full max-w-3xl mx-auto px-4 h-16 flex items-center justify-between">
           <span className="text-lg font-bold tracking-tight text-[#0F1B2D]">{brandLabel}</span>
-          <button
-            type="button"
-            onClick={onToggleLang}
-            className="inline-flex items-center gap-2 min-h-[44px] px-3.5 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 cursor-pointer"
-          >
-            <Globe className="w-4 h-4 text-slate-600" />
-            <span>{t.langLabel}</span>
-          </button>
+          <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
         </div>
       </header>
 

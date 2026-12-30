@@ -19,7 +19,7 @@ import {
 import { SITE_HERO_BANNER_URL } from '../../lib/firebase';
 import { APP_TEXT, FAQ_ITEMS, PERMISSION_MATRIX, ROOM_CATEGORIES } from '../../lib/i18n';
 import type { Lang, WorkerNotification, WorkerProfile, WorkerRequest } from '../../types';
-import { ImageWithFallback, InfoBanner, SectionHeader, StatusText } from '../ui/Primitives';
+import { ImageWithFallback, InfoBanner, LanguageSwitcher, SectionHeader, StatusText } from '../ui/Primitives';
 
 /* Module 10: Medical & Emergency Help */
 export function MedicalView({
@@ -648,14 +648,20 @@ export function DocumentsView({
 export function HelpSupportView({
   lang,
   onToggleLang,
+  onSelectLang,
   onSubmitTechIssue,
   onLogout,
 }: {
   lang: Lang;
   onToggleLang: () => void;
+  onSelectLang?: (next: Lang) => void;
   onSubmitTechIssue: (reason: string) => Promise<void>;
   onLogout: () => Promise<void>;
 }) {
+  const chooseLang = (next: Lang) => {
+    if (onSelectLang) onSelectLang(next);
+    else if (next !== lang) onToggleLang();
+  };
   const t = APP_TEXT[lang];
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [issue, setIssue] = useState('');
@@ -684,15 +690,8 @@ export function HelpSupportView({
         }
       />
 
-      <div className="flex flex-wrap gap-3">
-        <button
-          type="button"
-          onClick={onToggleLang}
-          className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl bg-white border border-slate-200 text-sm font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
-        >
-          <Globe className="w-4 h-4 text-slate-600" />
-          <span>{lang === 'hi' ? 'Switch to English' : 'हिन्दी भाषा में बदलें'}</span>
-        </button>
+      <div className="flex flex-wrap items-center gap-3">
+        <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
         <button
           type="button"
           onClick={onLogout}

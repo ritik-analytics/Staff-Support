@@ -43,7 +43,7 @@ import type {
   WorkerProfile,
   WorkerRequest,
 } from '../../types';
-import { ToastNotice } from '../ui/Primitives';
+import { LanguageSwitcher, ToastNotice } from '../ui/Primitives';
 import { SupervisorAttendanceView } from './SupervisorAttendanceView';
 import { SupervisorApprovalsView } from './SupervisorApprovalsView';
 import { SupervisorSafetyView } from './SupervisorSafetyView';
@@ -55,6 +55,7 @@ export function SupervisorShell({
   user,
   lang,
   onToggleLang,
+  onSelectLang,
   onLogout,
   onSwitchToAdminView,
   onSwitchToWorkerView,
@@ -62,10 +63,15 @@ export function SupervisorShell({
   user: User;
   lang: Lang;
   onToggleLang: () => void;
+  onSelectLang?: (next: Lang) => void;
   onLogout: () => Promise<void>;
   onSwitchToAdminView?: () => void;
   onSwitchToWorkerView?: () => void;
 }) {
+  const chooseLang = (next: Lang) => {
+    if (onSelectLang) onSelectLang(next);
+    else if (next !== lang) onToggleLang();
+  };
   const isAdmin = isAdminEmail(user.email);
   const t = APP_TEXT[lang];
 
@@ -220,13 +226,7 @@ export function SupervisorShell({
         <header className="w-full pt-safe bg-white border-b border-slate-200/90 sticky top-0 z-20">
           <div className="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
             <span className="text-base font-bold text-[#0F1B2D]">{t.supervisorBrand}</span>
-            <button
-              type="button"
-              onClick={onToggleLang}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 cursor-pointer"
-            >
-              {t.langLabel}
-            </button>
+            <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
           </div>
         </header>
 
@@ -540,14 +540,7 @@ export function SupervisorShell({
             <span>{lang === 'hi' ? 'SVR Labour व्यू खोलें' : 'Switch to SVR Labour'}</span>
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={onToggleLang}
-          className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-        >
-          <Globe className="w-4 h-4 text-slate-500" />
-          <span>{lang === 'hi' ? 'English' : 'हिन्दी'}</span>
-        </button>
+        <LanguageSwitcher lang={lang} onSelectLang={chooseLang} fullWidth />
         <button
           type="button"
           onClick={onLogout}
@@ -600,13 +593,7 @@ export function SupervisorShell({
             <span className="text-base font-semibold text-[#0F1B2D] truncate">
               {getModuleLabel(activeModule, lang)}
             </span>
-            <button
-              type="button"
-              onClick={onToggleLang}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0"
-            >
-              {t.langLabel}
-            </button>
+            <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
           </div>
         </header>
 

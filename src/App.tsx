@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -19,7 +19,6 @@ import {
   ChevronRight,
   Clock,
   CreditCard,
-  Globe,
   HardHat,
   HelpCircle,
   Home,
@@ -68,7 +67,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen, VerifyEmailScreen } from './components/LoginScreen';
 import { AdminShell } from './components/admin/AdminShell';
 import { SupervisorShell } from './components/supervisor/SupervisorShell';
-import { ToastNotice } from './components/ui/Primitives';
+import { LanguageSwitcher, ToastNotice } from './components/ui/Primitives';
 import { HomeView } from './components/views/HomeView';
 import { ProfileView } from './components/views/ProfileView';
 import { AttendanceView } from './components/views/AttendanceView';
@@ -150,9 +149,28 @@ function WorkforceAppInner() {
   const [loadingData, setLoadingData] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [activeModule, setActiveModule] = useState<ModuleId>('home');
-  const [lang, setLang] = useState<Lang>('hi');
+  const [lang, setLang] = useState<Lang>(() => {
+    try {
+      const saved = window.localStorage.getItem('svr_preferred_lang');
+      return saved === 'en' || saved === 'hi' ? saved : 'hi';
+    } catch {
+      return 'hi';
+    }
+  });
+  const langLockedByUserRef = useRef<boolean>((() => {
+    try {
+      const saved = window.localStorage.getItem('svr_preferred_lang');
+      return saved === 'en' || saved === 'hi';
+    } catch {
+      return false;
+    }
+  })());
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notice, setNotice] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   useEffect(() => {
     if (APP_FLAVOR === 'supervisor' || portalMode === 'supervisor') {
@@ -176,7 +194,9 @@ function WorkforceAppInner() {
     try {
       const p = await ensureWorkerProfile(activeUser);
       setProfile(p);
-      setLang(p.preferredLang || 'hi');
+      if (!langLockedByUserRef.current && (p.preferredLang === 'en' || p.preferredLang === 'hi')) {
+        setLang(p.preferredLang);
+      }
     } finally {
       setLoadingData(false);
       setAuthReady(true);
@@ -249,7 +269,10 @@ function WorkforceAppInner() {
     return subscribeWorkerWorkspace(activeWorkerUid, activeWorkerTeamId, {
       onProfile: (nextProfile) => {
         setProfile(nextProfile);
-        if (nextProfile.preferredLang) {
+        if (
+          !langLockedByUserRef.current &&
+          (nextProfile.preferredLang === 'en' || nextProfile.preferredLang === 'hi')
+        ) {
           setLang(nextProfile.preferredLang);
         }
       },
@@ -263,13 +286,26 @@ function WorkforceAppInner() {
     });
   }, [activeWorkerUid, activeWorkerTeamId]);
 
-  const handleToggleLang = async () => {
-    const next: Lang = lang === 'hi' ? 'en' : 'hi';
+  const handleSelectLang = async (next: Lang) => {
+    langLockedByUserRef.current = true;
     setLang(next);
-    if (user && profile && portalMode === 'labour') {
-      await updatePreferredLang(user.uid, next);
-      setProfile({ ...profile, preferredLang: next });
+    try {
+      window.localStorage.setItem('svr_preferred_lang', next);
+    } catch {
+      // Ignore storage quota errors
     }
+    if (user && profile && portalMode === 'labour') {
+      setProfile((prev) => (prev ? { ...prev, preferredLang: next } : prev));
+      try {
+        await updatePreferredLang(user.uid, next);
+      } catch (err) {
+        console.warn('Could not sync preferredLang to Firestore (local preference preserved):', err);
+      }
+    }
+  };
+
+  const handleToggleLang = () => {
+    void handleSelectLang(lang === 'hi' ? 'en' : 'hi');
   };
 
   const handleGoogleSignIn = async () => {
@@ -365,6 +401,7 @@ function WorkforceAppInner() {
         lang={lang}
         flavor={APP_FLAVOR}
         onToggleLang={handleToggleLang}
+        onSelectLang={handleSelectLang}
         onGoogleSignIn={handleGoogleSignIn}
         onEmailSignIn={handleEmailSignIn}
         onEmailSignUp={handleEmailSignUp}
@@ -380,6 +417,7 @@ function WorkforceAppInner() {
         flavor={APP_FLAVOR}
         email={user.email || ''}
         onToggleLang={handleToggleLang}
+        onSelectLang={handleSelectLang}
         onCheckVerified={handleCheckVerified}
         onResend={handleResendVerification}
         onLogout={handleLogout}
@@ -393,6 +431,7 @@ function WorkforceAppInner() {
         user={user}
         lang={lang}
         onToggleLang={handleToggleLang}
+        onSelectLang={handleSelectLang}
         onLogout={handleLogout}
         onSwitchToSupervisorView={() => setPortalMode('supervisor')}
         onSwitchToWorkerView={() => setPortalMode('labour')}
@@ -406,6 +445,7 @@ function WorkforceAppInner() {
         user={user}
         lang={lang}
         onToggleLang={handleToggleLang}
+        onSelectLang={handleSelectLang}
         onLogout={handleLogout}
         onSwitchToAdminView={
           APP_FLAVOR === 'labour' && isAdmin ? () => setPortalMode('admin') : undefined
@@ -844,6 +884,7 @@ function WorkforceAppInner() {
           <HelpSupportView
             lang={lang}
             onToggleLang={handleToggleLang}
+            onSelectLang={handleSelectLang}
             onSubmitTechIssue={(reason) =>
               runAction(() =>
                 createWorkerRequest({
@@ -934,14 +975,7 @@ function WorkforceAppInner() {
             <span>{lang === 'hi' ? 'एडमिन कमांड सेंटर' : 'Admin Command Center'}</span>
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={handleToggleLang}
-          className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-        >
-          <Globe className="w-4 h-4 text-slate-500" />
-          <span>{lang === 'hi' ? 'English' : 'हिन्दी'}</span>
-        </button>
+        <LanguageSwitcher lang={lang} onSelectLang={handleSelectLang} fullWidth />
         <button
           type="button"
           onClick={handleLogout}
@@ -998,13 +1032,7 @@ function WorkforceAppInner() {
             <span className="text-base font-semibold text-[#0F1B2D] truncate">
               {activeModule === 'home' ? t.brand : getModuleLabel(activeModule, lang)}
             </span>
-            <button
-              type="button"
-              onClick={handleToggleLang}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0"
-            >
-              {t.langLabel}
-            </button>
+            <LanguageSwitcher lang={lang} onSelectLang={handleSelectLang} />
           </div>
         </header>
 
