@@ -49,30 +49,35 @@ jobs:
 
       - name: Prepare signing keystore
         env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           STORE_PW="$KEYSTORE_PASSWORD"
           KEY_PW="$KEY_PASSWORD"
-          if [ -z "$STORE_PW" ]; then
-            STORE_PW="$(openssl rand -hex 16)"
-            echo "::add-mask::$STORE_PW"
-          fi
-          if [ -z "$KEY_PW" ]; then
-            KEY_PW="$STORE_PW"
+          mkdir -p release-output
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PW" ]; then
+            echo "Using permanent signing keystore from GitHub Secrets..."
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+            if [ -z "$KEY_PW" ]; then KEY_PW="$STORE_PW"; fi
+          else
+            if [ -z "$STORE_PW" ]; then
+              STORE_PW="$(openssl rand -hex 16)"
+              echo "::add-mask::$STORE_PW"
+            fi
+            if [ -z "$KEY_PW" ]; then KEY_PW="$STORE_PW"; fi
+            keytool -genkeypair -v \
+              -keystore release.keystore \
+              -alias svr_suite \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$STORE_PW" \
+              -keypass "$KEY_PW" \
+              -dname "CN=SVR Engineering, OU=Workforce Suite, O=SVR Engineering, L=Gurugram, ST=HR, C=IN"
           fi
           echo "APK_STORE_PW=$STORE_PW" >> "$GITHUB_ENV"
           echo "APK_KEY_PW=$KEY_PW" >> "$GITHUB_ENV"
-          mkdir -p release-output
-          keytool -genkeypair -v \
-            -keystore release.keystore \
-            -alias svr_suite \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -storepass "$STORE_PW" \
-            -keypass "$KEY_PW" \
-            -dname "CN=SVR Engineering, OU=Workforce Suite, O=SVR Engineering, L=Gurugram, ST=HR, C=IN"
 
       - name: Build SVR Labour APK (com.svrengineering.labour)
         run: |
@@ -85,12 +90,14 @@ jobs:
           rm -rf android
           VITE_APP_FLAVOR=labour npx cap add android
           VITE_APP_FLAVOR=labour npx cap sync android
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet pillow || true
+          python3 scripts/embed-android-icons.py public/icons/svr-labour-icon.png
           sed -i 's/minifyEnabled true/minifyEnabled false/g' android/app/build.gradle
           if ! grep -q "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml; then
             sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' android/app/src/main/AndroidManifest.xml
           fi
           if ! grep -q "android.permission.ACCESS_FINE_LOCATION" android/app/src/main/AndroidManifest.xml; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <application|' android/app/src/main/AndroidManifest.xml
+            sed -i 's|<application|<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <application|' android/app/src/main/AndroidManifest.xml
           fi
           sed -i 's|<string name="app_name">.*</string>|<string name="app_name">SVR Labour</string>|' android/app/src/main/res/values/strings.xml
           sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">SVR Labour</string>|' android/app/src/main/res/values/strings.xml
@@ -117,6 +124,8 @@ jobs:
           rm -rf android
           VITE_APP_FLAVOR=supervisor npx cap add android
           VITE_APP_FLAVOR=supervisor npx cap sync android
+          python3 -c "import PIL" 2>/dev/null || python3 -m pip install --quiet pillow || true
+          python3 scripts/embed-android-icons.py public/icons/svr-supervisor-icon.png
           sed -i 's/minifyEnabled true/minifyEnabled false/g' android/app/build.gradle
           if ! grep -q "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml; then
             sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' android/app/src/main/AndroidManifest.xml

@@ -3,6 +3,7 @@ import { CalendarDays, Users } from 'lucide-react';
 import { APP_TEXT } from '../../lib/i18n';
 import type { Lang, TeamLeaveSlot, WorkerProfile, WorkerRequest } from '../../types';
 import { InfoBanner, SectionHeader, StatusText } from '../ui/Primitives';
+import { VoiceInputButton } from '../ui/VoiceInputButton';
 
 export function LeaveView({
   lang,
@@ -180,9 +181,15 @@ export function LeaveView({
         ) : null}
 
         <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-            {lang === 'hi' ? 'छुट्टी का कारण' : 'Leave Reason'}
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <label className="block text-xs font-medium text-slate-700">
+              {lang === 'hi' ? 'छुट्टी का कारण' : 'Leave Reason'}
+            </label>
+            <VoiceInputButton
+              lang={lang}
+              onTranscript={(txt) => setReason((prev) => (prev ? `${prev} ${txt}` : txt))}
+            />
+          </div>
           <textarea
             required
             minLength={5}

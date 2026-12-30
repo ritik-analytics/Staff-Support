@@ -141,14 +141,15 @@ export function loadExtendedProfile(
 }
 
 export function saveExtendedProfile(workerUid: string, data: ExtendedEmployeeProfile): void {
+  const stamped = { ...data, updatedAt: new Date().toISOString() };
   try {
-    window.localStorage.setItem(
-      `${STORAGE_PREFIX}${workerUid}`,
-      JSON.stringify({ ...data, updatedAt: new Date().toISOString() })
-    );
+    window.localStorage.setItem(`${STORAGE_PREFIX}${workerUid}`, JSON.stringify(stamped));
   } catch {
     // Ignore storage quota errors
   }
+  void import('./cloudSync').then(({ trySyncExtendedProfileToCloud }) =>
+    trySyncExtendedProfileToCloud(workerUid, stamped)
+  );
 }
 
 export function calculateProfileCompleteness(base: WorkerProfile, ext: ExtendedEmployeeProfile): number {

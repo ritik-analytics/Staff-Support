@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Clock, Lock, Paperclip, ShieldCheck } from 'lucide-react';
+import { tryUploadPrivateEvidence } from '../../lib/cloudSync';
 import { compressImageToDataUrl, loadEvidencePreview, saveEvidencePreview } from '../../lib/evidenceStore';
 import {
   APP_TEXT,
@@ -9,6 +10,7 @@ import {
 import { evaluateComplaintSla, loadSlaConfig } from '../../lib/slaEngine';
 import type { ConfidentialComplaint, Lang, WorkerComplaint } from '../../types';
 import { InfoBanner, SectionHeader, StatusText } from '../ui/Primitives';
+import { VoiceInputButton } from '../ui/VoiceInputButton';
 
 export function ComplaintsView({
   lang,
@@ -61,6 +63,8 @@ export function ComplaintsView({
     if (!file) return;
     const cleanName = file.name.slice(0, 120);
     setEvidenceName(cleanName);
+    const owner = complaints[0]?.ownerId || confidentialComplaints[0]?.ownerId || 'worker';
+    void tryUploadPrivateEvidence(owner, 'complaints', file);
     if (file.type.startsWith('video/')) {
       setEvidenceType('video');
       setEvidencePreview('');
@@ -194,9 +198,15 @@ export function ComplaintsView({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-            {lang === 'hi' ? 'लिखित विवरण' : 'Written Description'}
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <label className="block text-xs font-medium text-slate-700">
+              {lang === 'hi' ? 'लिखित विवरण' : 'Written Description'}
+            </label>
+            <VoiceInputButton
+              lang={lang}
+              onTranscript={(txt) => setDescription((prev) => (prev ? `${prev} ${txt}` : txt))}
+            />
+          </div>
           <textarea
             required
             minLength={mode === 'confidential' ? 10 : 5}

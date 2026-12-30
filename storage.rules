@@ -1,0 +1,50 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Default deny everything — never allow public file URLs
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        callerEmail() == 'rk9407910@gmail.com' ||
+        firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isHr() {
+      return isSignedIn() &&
+        firestore.exists(/databases/(default)/documents/hrUsers/$(callerEmail())) &&
+        firestore.get(/databases/(default)/documents/hrUsers/$(callerEmail())).data.status == 'active';
+    }
+
+    // Private evidence vault: selfies, bills, receipts, complaint media
+    match /evidence/{ownerId}/{folder}/{fileName} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == ownerId ||
+        isAdmin() ||
+        isHr()
+      );
+      allow write: if isSignedIn()
+        && request.auth.uid == ownerId
+        && folder in ['selfies', 'bills', 'complaints']
+        && request.resource.size <= 15 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/.*') ||
+          request.resource.contentType.matches('video/.*') ||
+          request.resource.contentType.matches('audio/.*') ||
+          request.resource.contentType == 'application/pdf'
+        );
+      allow delete: if isAdmin();
+    }
+  }
+}

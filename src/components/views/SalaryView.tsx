@@ -219,35 +219,66 @@ export function SalaryView({
           </div>
 
           <div className="space-y-3 py-4 text-sm">
-            <div className="flex justify-between">
-              <span className="text-slate-600">{lang === 'hi' ? 'मूल वेतन (Base Salary)' : 'Base Salary'}</span>
-              <span className="font-mono tabular-nums font-medium text-slate-900">{formatINR(activeSlip.baseSalary)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-600">{lang === 'hi' ? 'ओवरटाइम राशि (OT Amount)' : 'Overtime Amount'}</span>
-              <span className="font-mono tabular-nums font-medium text-slate-900">{formatINR(activeSlip.otAmount)}</span>
-            </div>
-            <div className="flex justify-between pt-2 border-t border-slate-100">
-              <span className="font-medium text-slate-800">{lang === 'hi' ? 'सकल वेतन (Gross)' : 'Gross Salary'}</span>
-              <span className="font-mono tabular-nums font-semibold text-slate-900">{formatINR(activeSlip.grossSalary)}</span>
-            </div>
-            <div className="flex justify-between text-red-700">
-              <span>{lang === 'hi' ? 'एडवांस कटौती' : 'Advance Deduction'}</span>
-              <span className="font-mono tabular-nums">- {formatINR(activeSlip.advanceDeduction)}</span>
-            </div>
-            <div className="flex justify-between text-red-700">
-              <span>{lang === 'hi' ? 'अन्य कटौती' : 'Other Deductions'}</span>
-              <span className="font-mono tabular-nums">- {formatINR(activeSlip.otherDeductions)}</span>
-            </div>
-            <div className="flex justify-between items-baseline pt-3 border-t border-slate-200">
-              <span className="text-base font-bold text-[#0F1B2D]">{lang === 'hi' ? 'कुल देय वेतन (Net Payable)' : 'Net Payable Salary'}</span>
-              <span className="text-2xl font-bold font-mono tabular-nums text-[#0F1B2D]">{formatINR(activeSlip.netPayable)}</span>
-            </div>
+            {(() => {
+              const epfEst = Math.round(Math.min(15000, activeSlip.baseSalary) * 0.12);
+              const esicEst = activeSlip.grossSalary <= 21000 ? Math.round(activeSlip.grossSalary * 0.0075) : 0;
+              return (
+                <>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">{lang === 'hi' ? 'मूल वेतन (Base Salary)' : 'Base Salary'}</span>
+                    <span className="tabular-nums font-semibold text-slate-900">{formatINR(activeSlip.baseSalary)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">{lang === 'hi' ? 'ओवरटाइम राशि (OT Amount)' : 'Overtime Amount'}</span>
+                    <span className="tabular-nums font-semibold text-slate-900">{formatINR(activeSlip.otAmount)}</span>
+                  </div>
+                  <div className="flex justify-between pt-2 border-t border-slate-100">
+                    <span className="font-medium text-slate-800">{lang === 'hi' ? 'सकल वेतन (Gross)' : 'Gross Salary'}</span>
+                    <span className="tabular-nums font-bold text-slate-900">{formatINR(activeSlip.grossSalary)}</span>
+                  </div>
+                  <div className="flex justify-between text-red-700">
+                    <span>{lang === 'hi' ? 'एडवांस कटौती' : 'Advance Deduction'}</span>
+                    <span className="tabular-nums">- {formatINR(activeSlip.advanceDeduction)}</span>
+                  </div>
+                  <div className="flex justify-between text-red-700">
+                    <span>{lang === 'hi' ? 'अन्य कटौती' : 'Other Deductions'}</span>
+                    <span className="tabular-nums">- {formatINR(activeSlip.otherDeductions)}</span>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs space-y-1">
+                    <div className="flex justify-between text-slate-600">
+                      <span>{lang === 'hi' ? 'EPF (12% अनुमानित कर्मचारी अंश)' : 'EPF (12% statutory reference)'}</span>
+                      <span className="tabular-nums font-semibold">{formatINR(epfEst)}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-600">
+                      <span>{lang === 'hi' ? 'ESIC (0.75% अनुमानित कर्मचारी अंश)' : 'ESIC (0.75% statutory reference)'}</span>
+                      <span className="tabular-nums font-semibold">{formatINR(esicEst)}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 pt-0.5">
+                      {lang === 'hi'
+                        ? 'बैंक: '
+                        : 'Bank: '}
+                      {profile.bankName} ({profile.bankAccountMasked})
+                    </p>
+                  </div>
+                  <div className="flex justify-between items-baseline pt-3 border-t border-slate-200">
+                    <span className="text-base font-bold text-[#0F1B2D]">{lang === 'hi' ? 'कुल देय वेतन (Net Payable)' : 'Net Payable Salary'}</span>
+                    <span className="text-2xl font-bold tabular-nums text-[#0F1B2D]">{formatINR(activeSlip.netPayable)}</span>
+                  </div>
+                </>
+              );
+            })()}
           </div>
 
-          <div className="pt-3 border-t border-slate-100 flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-500 font-mono">
-            <span>{lang === 'hi' ? 'भुगतान तिथि' : 'Payment Date'}: {activeSlip.paymentDate}</span>
-            <span>{lang === 'hi' ? 'रेफरेंस' : 'Ref'}: {activeSlip.paymentReference}</span>
+          <div className="pt-3 border-t border-slate-100 flex flex-wrap justify-between items-end gap-4 text-xs text-slate-500">
+            <div className="flex flex-wrap gap-x-6 gap-y-1 tabular-nums">
+              <span>{lang === 'hi' ? 'भुगतान तिथि' : 'Payment Date'}: {activeSlip.paymentDate}</span>
+              <span>{lang === 'hi' ? 'UTR / रेफरेंस' : 'UTR / Ref'}: {activeSlip.paymentReference}</span>
+            </div>
+            <div className="hidden print:block text-right pt-6">
+              <p className="border-t border-slate-400 pt-1 px-6 font-semibold text-slate-800">
+                SVR Engineering — Authorized Signatory
+              </p>
+            </div>
           </div>
         </div>
       ) : (

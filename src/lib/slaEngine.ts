@@ -45,6 +45,9 @@ export function saveSlaConfig(config: SlaConfig): void {
   } catch {
     // Ignore storage quota errors
   }
+  void import('./cloudSync').then(({ trySyncSlaConfigToCloud }) =>
+    trySyncSlaConfigToCloud(config, 'admin')
+  );
 }
 
 export function getTargetSlaHoursForRequest(
@@ -260,6 +263,7 @@ export function appendAuditLog(entry: Omit<AuditLogEntry, 'id' | 'timestamp'>): 
       ...entry,
     };
     window.localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify([next, ...existing].slice(0, 200)));
+    void import('./cloudSync').then(({ trySyncAuditLogToCloud }) => trySyncAuditLogToCloud(next));
   } catch {
     // Ignore storage errors
   }

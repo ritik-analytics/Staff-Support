@@ -249,6 +249,57 @@ export function SupervisorApprovalsView({
         ))}
       </div>
 
+      {filter === 'leave' ? (
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-bold text-slate-900">
+              {lang === 'hi'
+                ? '14-दिन टीम छुट्टी उपलब्धता कैलेंडर (अधिकतम 1 प्रति 10 वर्कर)'
+                : '14-Day Team Leave Coverage Calendar (Max 1 per 10 Workers)'}
+            </h3>
+            <span className="text-[11px] text-slate-500">
+              {lang === 'hi' ? 'हरा = स्लॉट खाली · लाल = भरा हुआ' : 'Green = Slot open · Red = Full'}
+            </span>
+          </div>
+          <div className="grid grid-cols-7 sm:grid-cols-14 gap-1.5">
+            {Array.from({ length: 14 }).map((_, idx) => {
+              const dt = new Date(Date.now() + idx * 86400000);
+              const iso = dt.toISOString().slice(0, 10);
+              const dayNum = dt.getDate();
+              const approved = teamLeaves
+                .filter((s) => s.date === iso)
+                .reduce((acc, s) => acc + (Number(s.approvedCount) || 0), 0);
+              const pending = requests.filter(
+                (r) => r.requestType === 'leave' && !r.isEmergency && r.targetDate === iso && r.status === 'pending'
+              ).length;
+              const maxAllowed = Math.max(
+                1,
+                teamLeaves.find((s) => s.date === iso)?.maxAllowed || Math.floor(Math.max(10, workers.length) / 10)
+              );
+              const full = approved >= maxAllowed;
+              return (
+                <div
+                  key={iso}
+                  title={`${iso}: ${approved}/${maxAllowed} approved, ${pending} pending`}
+                  className={`rounded-xl border p-1.5 text-center tabular-nums ${
+                    full
+                      ? 'bg-red-50 border-red-200 text-red-800'
+                      : approved > 0 || pending > 0
+                        ? 'bg-amber-50 border-amber-200 text-amber-900'
+                        : 'bg-emerald-50/70 border-emerald-200 text-emerald-800'
+                  }`}
+                >
+                  <p className="text-xs font-bold">{dayNum}</p>
+                  <p className="text-[10px] font-semibold">
+                    {approved}/{maxAllowed}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
       {filter === 'complaints' ? (
         openComplaints.length === 0 ? (
           <div className="bg-white border border-slate-200/90 rounded-2xl p-6 text-sm text-slate-500">

@@ -802,5 +802,51 @@ service cloud.firestore {
         );
       allow delete: if isValidId(slotId) && isAdmin();
     }
+
+    // Dedicated HR role registry (PDF §3 & §4.7 — Admin manages HR accounts)
+    function isHr() {
+      return isVerified()
+        && exists(/databases/$(database)/documents/hrUsers/$(callerEmail()))
+        && get(/databases/$(database)/documents/hrUsers/$(callerEmail())).data.status == 'active';
+    }
+
+    match /hrUsers/{hrEmail} {
+      allow get: if isValidEmailId(hrEmail) && (isAdmin() || (isVerified() && callerEmail() == hrEmail));
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidEmailId(hrEmail) && isAdmin();
+    }
+
+    // Extended private employee profile: PF, UAN, ESIC, Bank/IFSC, Aadhaar/PAN, Family & Nominees
+    // Isolated from supervisors: readable/writable only by owner, HR, or Admin
+    match /workers/{workerId}/privateProfile/{docId} {
+      allow get, list: if isValidId(workerId) && (isOwner(workerId) || isHr() || isAdmin());
+      allow create, update: if isValidId(workerId) && (isOwner(workerId) || isHr() || isAdmin());
+      allow delete: if isValidId(workerId) && isAdmin();
+    }
+
+    // Global SLA & escalation configuration (authenticated read, Admin write)
+    match /systemConfig/{configId} {
+      allow get, list: if isVerified();
+      allow create, update, delete: if isValidId(configId) && isAdmin();
+    }
+
+    // Site GPS Geofence coordinates & radius (authenticated read, Admin write)
+    match /siteGeofences/{siteId} {
+      allow get, list: if isVerified();
+      allow create, update, delete: if isValidId(siteId) && isAdmin();
+    }
+
+    // Immutable audit trail (Admin/HR read, append-only create, never update/delete)
+    match /auditLogs/{logId} {
+      allow get, list: if isAdmin() || isHr();
+      allow create: if isValidId(logId) && isVerified();
+      allow update, delete: if false;
+    }
+
+    // FCM push notification device tokens (owner writes own token)
+    match /fcmTokens/{uid} {
+      allow get, create, update, delete: if isValidId(uid) && isOwner(uid);
+      allow list: if false;
+    }
   }
 }

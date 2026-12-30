@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, Paperclip, Receipt, Zap } from 'lucide-react';
+import { tryUploadPrivateEvidence } from '../../lib/cloudSync';
 import { compressImageToDataUrl, loadEvidencePreview, saveEvidencePreview } from '../../lib/evidenceStore';
 import { APP_TEXT, URGENT_CATEGORIES } from '../../lib/i18n';
 import { evaluateRequestSla, loadSlaConfig, parsePaymentMeta } from '../../lib/slaEngine';
 import type { Lang, WorkerRequest } from '../../types';
 import { formatINR, InfoBanner, SectionHeader, StatusText } from '../ui/Primitives';
+import { VoiceInputButton } from '../ui/VoiceInputButton';
 
 export function MoneyRequestsView({
   mode,
@@ -52,6 +54,8 @@ export function MoneyRequestsView({
     if (!file) return;
     const cleanName = file.name.slice(0, 120);
     setAttachmentName(cleanName);
+    const owner = requests[0]?.ownerId || 'worker';
+    void tryUploadPrivateEvidence(owner, 'bills', file);
     if (file.type.startsWith('image/')) {
       try {
         const compressed = await compressImageToDataUrl(file, 480, 0.65);
@@ -172,15 +176,21 @@ export function MoneyRequestsView({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-            {isUrgent
-              ? lang === 'hi'
-                ? 'इमरजेंसी कारण (अनिवार्य)'
-                : 'Emergency Reason (Required)'
-              : lang === 'hi'
-                ? 'एडवांस का कारण'
-                : 'Reason for Advance'}
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <label className="block text-xs font-medium text-slate-700">
+              {isUrgent
+                ? lang === 'hi'
+                  ? 'इमरजेंसी कारण (अनिवार्य)'
+                  : 'Emergency Reason (Required)'
+                : lang === 'hi'
+                  ? 'एडवांस का कारण'
+                  : 'Reason for Advance'}
+            </label>
+            <VoiceInputButton
+              lang={lang}
+              onTranscript={(txt) => setReason((prev) => (prev ? `${prev} ${txt}` : txt))}
+            />
+          </div>
           <textarea
             required
             minLength={5}

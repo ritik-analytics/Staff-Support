@@ -10,6 +10,7 @@ import {
   MapPin,
   RefreshCw,
 } from 'lucide-react';
+import { tryUploadPrivateEvidence } from '../../lib/cloudSync';
 import {
   captureCurrentGps,
   compressImageToDataUrl,
@@ -18,6 +19,7 @@ import {
   type GpsFix,
   type LocalPunchRecord,
 } from '../../lib/evidenceStore';
+import { evaluateGeofence } from '../../lib/geofence';
 import { APP_TEXT } from '../../lib/i18n';
 import { appendAuditLog } from '../../lib/slaEngine';
 import type { AttendanceRecord, Lang, WorkerProfile, WorkerRequest } from '../../types';
@@ -133,6 +135,7 @@ export function AttendanceView({
     const file = e.target.files?.[0];
     if (!file) return;
     setSelfieName(file.name.slice(0, 80) || `selfie_${todayStr}.jpg`);
+    void tryUploadPrivateEvidence(profile.ownerId, 'selfies', file);
     try {
       const compressed = await compressImageToDataUrl(file, 360, 0.62);
       setSelfieDataUrl(compressed);
@@ -302,9 +305,27 @@ export function AttendanceView({
               </button>
             </div>
             {gps ? (
-              <p className="text-xs font-mono text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
-                {gps.latitude}, {gps.longitude} (±{gps.accuracyMeters}m)
-              </p>
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold tabular-nums text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                  {gps.latitude}, {gps.longitude} (±{gps.accuracyMeters}m)
+                </p>
+                {(() => {
+                  const geo = evaluateGeofence(profile.siteId, gps.latitude, gps.longitude);
+                  if (!geo.configured) return null;
+                  return (
+                    <p
+                      className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border ${
+                        geo.inside
+                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          : 'bg-amber-50 text-amber-900 border-amber-300'
+                      }`}
+                    >
+                      {geo.inside ? '✓ ' : '⚠ '}
+                      {lang === 'hi' ? geo.labelHi : geo.labelEn}
+                    </p>
+                  );
+                })()}
+              </div>
             ) : (
               <p className="text-xs text-slate-500">
                 {lang === 'hi' ? 'साइट उपस्थिति सत्यापन के लिए GPS निर्देशांक।' : 'Captures site coordinates for presence verification.'}
