@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   LogOut,
   Menu,
+  MessageCircle,
   Receipt,
   ShieldAlert,
   Users,
@@ -46,6 +47,8 @@ import type {
 import { LanguageSwitcher, ToastNotice } from '../ui/Primitives';
 import { NetworkStatusBar } from '../ui/NetworkStatusBar';
 import { NoticeBoardBanner } from '../ui/NoticeBoardBanner';
+import { ThemeToggle } from '../ui/ThemeToggle';
+import { SiteChatView } from '../views/SiteChatView';
 import { SupervisorAttendanceView } from './SupervisorAttendanceView';
 import { SupervisorApprovalsView } from './SupervisorApprovalsView';
 import { SupervisorSafetyView } from './SupervisorSafetyView';
@@ -293,6 +296,7 @@ export function SupervisorShell({
     { id: 'sup_safety', icon: HardHat, badge: pendingSafetyCount },
     { id: 'sup_crew', icon: Users },
     { id: 'sup_salary', icon: Receipt },
+    { id: 'sup_chat', icon: MessageCircle },
     ...(isAdmin ? [{ id: 'sup_admin' as const, icon: ShieldAlert }] : []),
   ];
 
@@ -424,6 +428,16 @@ export function SupervisorShell({
             }
           />
         );
+      case 'sup_chat':
+        return (
+          <SiteChatView
+            lang={lang}
+            siteId={activeSiteId}
+            siteName={activeSiteName}
+            senderName={supervisorDisplayName}
+            senderRole="supervisor"
+          />
+        );
       case 'sup_admin':
         return (
           <AdminConsoleView
@@ -542,7 +556,12 @@ export function SupervisorShell({
             <span>{lang === 'hi' ? 'SVR Labour व्यू खोलें' : 'Switch to SVR Labour'}</span>
           </button>
         ) : null}
-        <LanguageSwitcher lang={lang} onSelectLang={chooseLang} fullWidth />
+        <div className="flex items-center gap-2">
+          <div className="flex-1 min-w-0">
+            <LanguageSwitcher lang={lang} onSelectLang={chooseLang} fullWidth />
+          </div>
+          <ThemeToggle compact />
+        </div>
         <button
           type="button"
           onClick={onLogout}
@@ -595,7 +614,10 @@ export function SupervisorShell({
             <span className="text-base font-semibold text-[#0F1B2D] truncate">
               {getModuleLabel(activeModule, lang)}
             </span>
-            <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <ThemeToggle compact />
+              <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
+            </div>
           </div>
         </header>
 

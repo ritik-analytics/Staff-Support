@@ -3,6 +3,7 @@ import {
   Bell,
   CalendarDays,
   HardHat,
+  MessageCircle,
   MessageSquareWarning,
   Wallet,
   Zap,
@@ -90,10 +91,10 @@ export function HomeView({
       icon: MessageSquareWarning,
     },
     {
-      id: 'attendance',
-      label: t.attendanceHistory,
-      sub: lang === 'hi' ? 'सुपरवाइजर पंच रिकॉर्ड' : 'Supervisor log',
-      icon: Wallet,
+      id: 'site_chat',
+      label: lang === 'hi' ? 'लाइव साइट चैट' : 'Live Site Chat',
+      sub: lang === 'hi' ? 'सुपरवाइजर / एडमिन से बात' : 'Supervisor & Admin chat',
+      icon: MessageCircle,
     },
   ];
 

@@ -25,6 +25,7 @@ import {
   LayoutGrid,
   LogOut,
   Menu,
+  MessageCircle,
   MessageSquareWarning,
   ShieldAlert,
   User as UserIcon,
@@ -69,6 +70,8 @@ import { LoginScreen, VerifyEmailScreen } from './components/LoginScreen';
 import { AdminShell } from './components/admin/AdminShell';
 import { SupervisorShell } from './components/supervisor/SupervisorShell';
 import { LanguageSwitcher, ToastNotice } from './components/ui/Primitives';
+import { ThemeToggle } from './components/ui/ThemeToggle';
+import { SiteChatView } from './components/views/SiteChatView';
 import { HomeView } from './components/views/HomeView';
 import { ProfileView } from './components/views/ProfileView';
 import { AttendanceView } from './components/views/AttendanceView';
@@ -133,6 +136,7 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'site', icon: LayoutGrid },
       { id: 'notifications', icon: Bell },
+      { id: 'site_chat', icon: MessageCircle },
       { id: 'documents', icon: CreditCard },
       { id: 'help', icon: HelpCircle },
     ],
@@ -861,6 +865,7 @@ function WorkforceAppInner() {
         return (
           <NotificationsView
             lang={lang}
+            uid={user.uid}
             notifications={notifications}
             onMarkRead={(id) =>
               runAction(
@@ -868,6 +873,16 @@ function WorkforceAppInner() {
                 lang === 'hi' ? 'पठित चिह्नित।' : 'Marked as read.'
               )
             }
+          />
+        );
+      case 'site_chat':
+        return (
+          <SiteChatView
+            lang={lang}
+            siteId={profile.siteId}
+            siteName={profile.siteName}
+            senderName={profile.fullName}
+            senderRole="worker"
           />
         );
       case 'documents':
@@ -988,7 +1003,12 @@ function WorkforceAppInner() {
             <span>{lang === 'hi' ? 'एडमिन कमांड सेंटर' : 'Admin Command Center'}</span>
           </button>
         ) : null}
-        <LanguageSwitcher lang={lang} onSelectLang={handleSelectLang} fullWidth />
+        <div className="flex items-center gap-2">
+          <div className="flex-1 min-w-0">
+            <LanguageSwitcher lang={lang} onSelectLang={handleSelectLang} fullWidth />
+          </div>
+          <ThemeToggle compact />
+        </div>
         <button
           type="button"
           onClick={handleLogout}
@@ -1045,7 +1065,10 @@ function WorkforceAppInner() {
             <span className="text-base font-semibold text-[#0F1B2D] truncate">
               {activeModule === 'home' ? t.brand : getModuleLabel(activeModule, lang)}
             </span>
-            <LanguageSwitcher lang={lang} onSelectLang={handleSelectLang} />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <ThemeToggle compact />
+              <LanguageSwitcher lang={lang} onSelectLang={handleSelectLang} />
+            </div>
           </div>
         </header>
 

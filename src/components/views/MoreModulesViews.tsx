@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { SITE_HERO_BANNER_URL } from '../../lib/firebase';
 import { APP_TEXT, FAQ_ITEMS, PERMISSION_MATRIX, ROOM_CATEGORIES } from '../../lib/i18n';
+import { getPushState, requestPushPermission } from '../../lib/pushNotifications';
 import type { Lang, WorkerNotification, WorkerProfile, WorkerRequest } from '../../types';
 import { ImageWithFallback, InfoBanner, LanguageSwitcher, SectionHeader, StatusText } from '../ui/Primitives';
 
@@ -393,16 +394,60 @@ export function SiteInfoView({
 /* Module 13: Notifications */
 export function NotificationsView({
   lang,
+  uid,
   notifications,
   onMarkRead,
 }: {
   lang: Lang;
+  uid?: string;
   notifications: WorkerNotification[];
   onMarkRead: (id: string) => Promise<void>;
 }) {
   const t = APP_TEXT[lang];
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
-  const shown = filter === 'unread' ? notifications.filter((n) => !n.isRead) : notifications;
+  const [pushState, setPushState] = useState(() => getPushState());
+  const [pushNote, setPushNote] = useState('');
+  const [markingAll, setMarkingAll] = useState(false);
+  const unreadItems = notifications.filter((n) => !n.isRead);
+  const shown = filter === 'unread' ? unreadItems : notifications;
+
+  const handleEnablePush = async () => {
+    const res = await requestPushPermission(uid);
+    setPushState(res.state);
+    if (res.state === 'granted') {
+      setPushNote(
+        lang === 'hi'
+          ? 'अलर्ट चालू हो गए हैं!'
+          : res.savedToCloud
+            ? 'Push alerts enabled & synced!'
+            : 'Device alerts enabled!'
+      );
+    } else if (res.state === 'denied') {
+      setPushNote(
+        lang === 'hi'
+          ? 'ब्राउज़र/फोन सेटिंग में नोटिफिकेशन बंद हैं।'
+          : 'Notifications are blocked in device/browser settings.'
+      );
+    } else if (res.state === 'unsupported') {
+      setPushNote(
+        lang === 'hi'
+          ? 'यह डिवाइस अभी पुश नोटिफिकेशन सपोर्ट नहीं करता।'
+          : 'Push notifications are not supported on this WebView.'
+      );
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    if (unreadItems.length === 0) return;
+    setMarkingAll(true);
+    try {
+      for (const n of unreadItems) {
+        await onMarkRead(n.id);
+      }
+    } finally {
+      setMarkingAll(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -414,28 +459,75 @@ export function NotificationsView({
             : 'Attendance, salary, OT, advances, safety PPE, and site notices'
         }
         action={
-          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setFilter('all')}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold cursor-pointer ${
-                filter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              {lang === 'hi' ? 'सभी' : 'All'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilter('unread')}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold cursor-pointer ${
-                filter === 'unread' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              {lang === 'hi' ? 'अपठित' : 'Unread'}
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {unreadItems.length > 0 ? (
+              <button
+                type="button"
+                disabled={markingAll}
+                onClick={handleMarkAllRead}
+                className="min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                {markingAll ? '...' : lang === 'hi' ? 'सभी पढ़ें' : 'Mark All Read'}
+              </button>
+            ) : null}
+            <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setFilter('all')}
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                  filter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                {lang === 'hi' ? 'सभी' : 'All'} ({notifications.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilter('unread')}
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                  filter === 'unread' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                {lang === 'hi' ? 'अपठित' : 'Unread'} ({unreadItems.length})
+              </button>
+            </div>
           </div>
         }
       />
+
+      {/* Push Notifications Opt-In Card */}
+      <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-bold text-amber-950">
+            {pushState === 'granted'
+              ? lang === 'hi'
+                ? 'रियल-टाइम पुश अलर्ट सक्रिय हैं'
+                : 'Push Alerts Active'
+              : lang === 'hi'
+                ? 'तुरंत अलर्ट चालू करें (Shift, Salary, Safety)'
+                : 'Enable Instant Alerts (Shift, Salary, Safety)'}
+          </p>
+          <p className="text-xs text-amber-900/90 mt-0.5">
+            {pushNote ||
+              (lang === 'hi'
+                ? 'हाजिरी, एडवांस स्वीकृति और ज़रूरी नोटिस के लिए फोन नोटिफिकेशन प्राप्त करें।'
+                : 'Receive instant device alerts for punches, approvals, salary slips, and urgent notices.')}
+          </p>
+        </div>
+        {pushState !== 'granted' ? (
+          <button
+            type="button"
+            onClick={handleEnablePush}
+            className="min-h-[40px] px-4 rounded-xl bg-[#0F1B2D] text-white text-xs font-semibold hover:bg-[#1B2D47] whitespace-nowrap cursor-pointer"
+          >
+            {lang === 'hi' ? 'अलर्ट चालू करें' : 'Enable Alerts'}
+          </button>
+        ) : (
+          <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold">
+            <Check className="w-3.5 h-3.5" />
+            {lang === 'hi' ? 'चालू' : 'On'}
+          </span>
+        )}
+      </div>
 
       <div className="bg-white border border-slate-200/90 rounded-2xl divide-y divide-slate-100">
         {shown.length === 0 ? (

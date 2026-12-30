@@ -18,6 +18,7 @@ export type ModuleId =
   | 'room'
   | 'site'
   | 'notifications'
+  | 'site_chat'
   | 'documents'
   | 'help';
 
@@ -27,6 +28,7 @@ export type SupervisorModuleId =
   | 'sup_safety'
   | 'sup_crew'
   | 'sup_salary'
+  | 'sup_chat'
   | 'sup_admin';
 
 export type AdminModuleId =
@@ -36,6 +38,7 @@ export type AdminModuleId =
   | 'admin_safety'
   | 'admin_crew'
   | 'admin_salary'
+  | 'admin_chat'
   | 'admin_supervisors'
   | 'admin_confidential'
   | 'admin_sla_audit';

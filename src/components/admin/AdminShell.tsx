@@ -12,6 +12,7 @@ import {
   LayoutGrid,
   LogOut,
   Menu,
+  MessageCircle,
   Receipt,
   ShieldAlert,
   ShieldCheck,
@@ -51,6 +52,8 @@ import type {
 } from '../../types';
 import { LanguageSwitcher, ToastNotice } from '../ui/Primitives';
 import { NetworkStatusBar } from '../ui/NetworkStatusBar';
+import { ThemeToggle } from '../ui/ThemeToggle';
+import { SiteChatView } from '../views/SiteChatView';
 import { SupervisorAttendanceView } from '../supervisor/SupervisorAttendanceView';
 import { SupervisorApprovalsView } from '../supervisor/SupervisorApprovalsView';
 import { SupervisorSafetyView } from '../supervisor/SupervisorSafetyView';
@@ -388,6 +391,7 @@ export function AdminShell({
       items: [
         { id: 'admin_crew', icon: Users },
         { id: 'admin_salary', icon: Receipt },
+        { id: 'admin_chat', icon: MessageCircle },
       ],
     },
     {
@@ -556,6 +560,22 @@ export function AdminShell({
             }
           />
         );
+      case 'admin_chat':
+        return (
+          <SiteChatView
+            lang={lang}
+            siteId={selectedSiteId === 'all' ? (availableSites[0]?.id || 'site_sector18_plant') : selectedSiteId}
+            siteName={
+              availableSites.find((s) => s.id === selectedSiteId)?.name ||
+              availableSites[0]?.name ||
+              'SVR Sector 18 Industrial Plant'
+            }
+            senderName={user.displayName || 'SVR Admin'}
+            senderRole="admin"
+            availableSites={availableSites}
+            onSelectSite={(nextId) => setSelectedSiteId(nextId)}
+          />
+        );
       case 'admin_supervisors':
         return (
           <AdminSupervisorsView
@@ -715,7 +735,12 @@ export function AdminShell({
           <Building2 className="w-3.5 h-3.5 text-slate-500" />
           <span>{lang === 'hi' ? 'SVR Labour व्यू' : 'Open Worker View'}</span>
         </button>
-        <LanguageSwitcher lang={lang} onSelectLang={chooseLang} fullWidth />
+        <div className="flex items-center gap-2">
+          <div className="flex-1 min-w-0">
+            <LanguageSwitcher lang={lang} onSelectLang={chooseLang} fullWidth />
+          </div>
+          <ThemeToggle compact />
+        </div>
         <button
           type="button"
           onClick={onLogout}
@@ -769,7 +794,8 @@ export function AdminShell({
               {getModuleLabel(activeModule, lang)}
             </span>
           </div>
-          <div className="shrink-0 flex items-center gap-3">
+          <div className="shrink-0 flex items-center gap-2.5">
+            <ThemeToggle compact />
             <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
             <button
               type="button"
@@ -814,7 +840,10 @@ export function AdminShell({
             <span className="text-base font-semibold text-[#0F1B2D] truncate">
               {getModuleLabel(activeModule, lang)}
             </span>
-            <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <ThemeToggle compact />
+              <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
+            </div>
           </div>
         </header>
 
