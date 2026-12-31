@@ -155,8 +155,11 @@ export function HomeView({
       {/* Live Admin Broadcast Notices */}
       <NoticeBoardBanner lang={lang} role="worker" siteId={profile.siteId} />
 
-      {/* Starter Seed Banner (only before first explicit user seed) */}
-      {!profile.sampleSeeded ? (
+      {/* Starter Seed Banner (only before first seed AND when account has no records yet) */}
+      {!profile.sampleSeeded &&
+      attendance.length === 0 &&
+      salarySlips.length === 0 &&
+      requests.length === 0 ? (
         <section className="rounded-2xl bg-amber-50 border border-amber-200 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <Sparkles className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />

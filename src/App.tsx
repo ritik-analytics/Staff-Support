@@ -33,7 +33,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { auth, googleProvider } from './lib/firebase';
+import { auth, formatFriendlyError, googleProvider } from './lib/firebase';
 import {
   cancelPendingRequest,
   confirmSafetyOtp,
@@ -387,7 +387,7 @@ function WorkforceAppInner() {
       setProfile({ ...profile, sampleSeeded: true });
       showNotice(APP_TEXT[lang].sampleLoaded, 'success');
     } catch (e) {
-      showNotice(`${APP_TEXT[lang].errorPrefix} ${e instanceof Error ? e.message : 'Error'}`, 'error');
+      showNotice(`${APP_TEXT[lang].errorPrefix} ${formatFriendlyError(e, lang)}`, 'error');
     } finally {
       setSeeding(false);
     }
@@ -487,7 +487,7 @@ function WorkforceAppInner() {
       showNotice(successMsg || t.requestSent, 'success');
     } catch (e) {
       showNotice(
-        `${t.errorPrefix} ${e instanceof Error ? e.message.slice(0, 120) : 'Error'}`,
+        `${t.errorPrefix} ${formatFriendlyError(e, lang)}`,
         'error'
       );
       throw e;

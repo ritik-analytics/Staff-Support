@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { APP_TEXT, getModuleLabel } from '../../lib/i18n';
+import { formatFriendlyError } from '../../lib/firebase';
 import {
   isAdminEmail,
   processWorkerRequest,
@@ -134,7 +135,7 @@ export function SupervisorShell({
       onConfidential: setConfidentialComplaints,
       onError: (e) => {
         showNotice(
-          `${t.errorPrefix} ${e instanceof Error ? e.message.slice(0, 100) : 'Admin sync error'}`,
+          `${t.errorPrefix} ${formatFriendlyError(e, lang)}`,
           'error'
         );
       },
@@ -195,7 +196,7 @@ export function SupervisorShell({
       onTeamLeaves: setTeamLeaves,
       onError: (e) => {
         showNotice(
-          `${t.errorPrefix} ${e instanceof Error ? e.message.slice(0, 120) : 'Site sync error'}`,
+          `${t.errorPrefix} ${formatFriendlyError(e, lang)}`,
           'error'
         );
       },
@@ -208,7 +209,7 @@ export function SupervisorShell({
       showNotice(successMsg, 'success');
     } catch (e) {
       showNotice(
-        `${t.errorPrefix} ${e instanceof Error ? e.message.slice(0, 120) : 'Error'}`,
+        `${t.errorPrefix} ${formatFriendlyError(e, lang)}`,
         'error'
       );
       throw e;

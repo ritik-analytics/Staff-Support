@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { APP_TEXT, getModuleLabel } from '../../lib/i18n';
+import { formatFriendlyError } from '../../lib/firebase';
 import {
   adminUpdateWorkerAssignment,
   downloadCsv,
@@ -131,7 +132,7 @@ export function AdminShell({
       onError: (e) => {
         setLoading(false);
         showNotice(
-          `${t.errorPrefix} ${e instanceof Error ? e.message.slice(0, 120) : 'Sync error'}`,
+          `${t.errorPrefix} ${formatFriendlyError(e, lang)}`,
           'error'
         );
       },
@@ -237,7 +238,7 @@ export function AdminShell({
       showNotice(successMsg, 'success');
     } catch (e) {
       showNotice(
-        `${t.errorPrefix} ${e instanceof Error ? e.message.slice(0, 120) : 'Error'}`,
+        `${t.errorPrefix} ${formatFriendlyError(e, lang)}`,
         'error'
       );
       throw e;
