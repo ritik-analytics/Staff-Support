@@ -23,7 +23,9 @@ export type ModuleId =
   | 'help';
 
 export type SupervisorModuleId =
+  | 'sup_sites'
   | 'sup_attendance'
+  | 'sup_cashbook'
   | 'sup_approvals'
   | 'sup_safety'
   | 'sup_crew'

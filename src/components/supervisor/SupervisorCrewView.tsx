@@ -1,10 +1,11 @@
-import { useState } from 'react';
-import { CheckCircle2, Clock, Edit3, Plus, RefreshCw, Trash2, Users, XCircle } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { CheckCircle2, Clock, Edit3, Plus, RefreshCw, Trash2, Upload, Users, XCircle } from 'lucide-react';
 import {
   encodeOnboardingDepartment,
   parseOnboardingMeta,
 } from '../../lib/onboardingApproval';
 import { appendAuditLog } from '../../lib/slaEngine';
+import { setWorkerPaymentMeta, type WageUnit } from '../../lib/superlaborStore';
 import type { Lang, SiteRosterEntry, WorkerProfile } from '../../types';
 import { formatINR, SectionHeader } from '../ui/Primitives';
 
@@ -75,6 +76,10 @@ export function SupervisorCrewView({
   const [roomNumber, setRoomNumber] = useState('Camp B · Room 204');
   const [teamId, setTeamId] = useState('team_fab_alpha');
   const [leaveBalance, setLeaveBalance] = useState('8');
+  const [wageUnit, setWageUnit] = useState<WageUnit>('daily');
+  const [upiId, setUpiId] = useState('');
+  const [csvMsg, setCsvMsg] = useState('');
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
 
   const [editingWorker, setEditingWorker] = useState<WorkerProfile | null>(null);
   const [editWage, setEditWage] = useState('');
@@ -110,23 +115,87 @@ export function SupervisorCrewView({
         leaveBalance: Number(leaveBalance || 8),
         createdBy: supervisorEmail,
       });
+      if (upiId.trim() || wageUnit !== 'daily') {
+        setWorkerPaymentMeta(email.trim().toLowerCase(), {
+          upiId: upiId.trim(),
+          wageUnit,
+        });
+      }
       appendAuditLog({
         actor: supervisorName || supervisorEmail,
         role: isAdmin ? 'admin' : 'supervisor',
         action: isAdmin ? 'ONBOARD_APPROVED_DIRECT' : 'ONBOARD_SUBMITTED_FOR_APPROVAL',
         entityType: 'request',
         entityId: code,
-        details: `${fullName} · ${siteId} · ${designation} · ₹${dailyWage}/d`,
+        details: `${fullName} · ${siteId} · ${designation} · ₹${dailyWage}/${wageUnit === 'hourly' ? 'hr' : 'd'}`,
       });
       setEmail('');
       setEmployeeCode('');
       setFullName('');
       setFatherName('');
       setMobile('');
+      setUpiId('');
       setShowAdd(false);
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleCsvImport = async (file: File | null) => {
+    if (!file) return;
+    setCsvMsg('');
+    try {
+      const text = await file.text();
+      const lines = text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (lines.length === 0) return;
+      const startIdx = lines[0].toLowerCase().includes('name') ? 1 : 0;
+      const targetStatus = isAdmin ? 'approved' : 'pending';
+      let imported = 0;
+      for (let i = startIdx; i < lines.length && imported < 50; i++) {
+        const cols = lines[i].split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+        const [nameCol, emailCol, phoneCol, desigCol, wageCol, otCol, upiCol] = cols;
+        if (!nameCol || !emailCol || !emailCol.includes('@')) continue;
+        try {
+          await onAddRosterWorker({
+            email: emailCol,
+            employeeCode: `SVR-${Date.now().toString().slice(-4)}${i}`,
+            fullName: nameCol,
+            fatherName: 'Not Provided',
+            mobile: phoneCol || '',
+            designation: desigCol || 'Worker',
+            department: encodeOnboardingDepartment(targetStatus, 'Civil & Mechanical Fabrication'),
+            siteId,
+            siteName,
+            supervisorName,
+            supervisorPhone: '',
+            dailyWage: Number(wageCol || 600),
+            otRatePerHour: Number(otCol || 100),
+            roomNumber: roomNumber || 'Camp B',
+            teamId: teamId || 'team_fab_alpha',
+            teamSize: 10,
+            leaveBalance: 8,
+            createdBy: supervisorEmail,
+          });
+          if (upiCol) {
+            setWorkerPaymentMeta(emailCol.toLowerCase(), { upiId: upiCol });
+          }
+          imported += 1;
+        } catch {
+          // continue importing remaining rows
+        }
+      }
+      setCsvMsg(
+        lang === 'hi'
+          ? `${imported} वर्कर CSV से जोड़े गए (${isAdmin ? 'स्वीकृत' : 'एडमिन स्वीकृति प्रतीक्षित'})`
+          : `Imported ${imported} worker(s) from CSV (${isAdmin ? 'approved' : 'pending Admin approval'})`
+      );
+    } catch {
+      setCsvMsg(lang === 'hi' ? 'CSV फाइल पढ़ने में त्रुटि' : 'Could not read CSV file');
+    }
+    if (csvInputRef.current) csvInputRef.current.value = '';
   };
 
   const openResubmit = (entry: SiteRosterEntry) => {
@@ -188,18 +257,41 @@ export function SupervisorCrewView({
             : 'New worker profiles created here go to Admin for approval before activation'
         }
         action={
-          <button
-            type="button"
-            onClick={() => setShowAdd((v) => !v)}
-            className="min-h-[44px] px-4 rounded-xl bg-[#0F1B2D] hover:bg-[#1B2D47] text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
-          >
-            <Plus className="w-4 h-4 text-amber-400" />
-            <span>
-              {lang === 'hi' ? 'नया प्रोफ़ाइल बनाएं' : 'Create Worker Profile'}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={csvInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={(e) => void handleCsvImport(e.target.files?.[0] || null)}
+            />
+            <button
+              type="button"
+              onClick={() => csvInputRef.current?.click()}
+              className="min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="w-4 h-4" />
+              <span>{lang === 'hi' ? 'CSV से जोड़ें' : 'Import CSV'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAdd((v) => !v)}
+              className="min-h-[44px] px-4 rounded-xl bg-[#0F1B2D] hover:bg-[#1B2D47] text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Plus className="w-4 h-4 text-amber-400" />
+              <span>
+                {lang === 'hi' ? 'नया प्रोफ़ाइल बनाएं' : 'Add Labor'}
+              </span>
+            </button>
+          </div>
         }
       />
+
+      {csvMsg ? (
+        <div className="rounded-2xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs font-semibold text-emerald-800">
+          {csvMsg}
+        </div>
+      ) : null}
 
       {pendingCount > 0 ? (
         <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-950 flex items-center gap-2">
@@ -372,6 +464,39 @@ export function SupervisorCrewView({
                 max={60}
                 value={leaveBalance}
                 onChange={(e) => setLeaveBalance(e.target.value)}
+                className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm font-mono"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {lang === 'hi' ? 'वेतन इकाई (Wage Unit)' : 'Wage Unit'}
+              </label>
+              <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl">
+                {(['daily', 'hourly'] as WageUnit[]).map((u) => (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => setWageUnit(u)}
+                    className={`min-h-[38px] rounded-lg text-xs font-bold cursor-pointer ${
+                      wageUnit === u ? 'bg-[#080D1A] text-white' : 'text-slate-600'
+                    }`}
+                  >
+                    {u === 'daily' ? (lang === 'hi' ? 'दैनिक (Daily)' : 'Daily') : lang === 'hi' ? 'घंटे (Hourly)' : 'Hourly'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {lang === 'hi' ? 'UPI ID (वैकल्पिक)' : 'UPI ID (Optional)'}
+              </label>
+              <input
+                type="text"
+                value={upiId}
+                onChange={(e) => setUpiId(e.target.value)}
+                placeholder="e.g. name@upi"
                 className="w-full h-11 rounded-xl border border-slate-200 px-3 text-sm font-mono"
               />
             </div>
