@@ -22,6 +22,7 @@ import {
   type NoticeAudience,
   type NoticeCategory,
 } from '../../lib/noticeBoardStore';
+import { isPendingOnboarding } from '../../lib/onboardingApproval';
 import {
   getMillis,
   type AdminModuleId,
@@ -107,6 +108,7 @@ export function AdminOverviewView({
     const activeSupervisors = supervisors.filter((s) => s.status === 'active').length;
     const openConfidential = confidentialComplaints.filter((c) => c.status !== 'resolved');
     const rosterAwaiting = roster.filter((r) => !r.claimedByUid).length;
+    const pendingOnboarding = roster.filter((r) => isPendingOnboarding(r)).length;
 
     return {
       todayAtt,
@@ -119,6 +121,7 @@ export function AdminOverviewView({
       activeSupervisors,
       openConfidential,
       rosterAwaiting,
+      pendingOnboarding,
     };
   }, [attendance, today, requests, complaints, supervisors, confidentialComplaints, roster]);
 
@@ -301,6 +304,34 @@ export function AdminOverviewView({
           </div>
         }
       />
+
+      {metrics.pendingOnboarding > 0 ? (
+        <button
+          type="button"
+          onClick={() => onNavigate('admin_crew')}
+          className="w-full text-left rounded-2xl bg-amber-50 border border-amber-300 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-amber-100/70 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-3">
+            <Clock className="w-5 h-5 text-amber-700 shrink-0" />
+            <div>
+              <p className="text-sm font-bold text-amber-950">
+                {lang === 'hi'
+                  ? `${metrics.pendingOnboarding} नए वर्कर प्रोफ़ाइल एडमिन स्वीकृति प्रतीक्षित हैं`
+                  : `${metrics.pendingOnboarding} New Worker Profile(s) Awaiting Approval`}
+              </p>
+              <p className="text-xs text-amber-900/90 mt-0.5">
+                {lang === 'hi'
+                  ? 'सुपरवाइजर द्वारा बनाए गए नए लेबर की जांच व स्वीकृति के लिए क्लिक करें'
+                  : 'Submitted by site supervisors — click to review, approve, or reject'}
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-950 whitespace-nowrap">
+            <span>{lang === 'hi' ? 'स्वीकृति खोलें' : 'Review Now'}</span>
+            <ArrowRight className="w-4 h-4" />
+          </span>
+        </button>
+      ) : null}
 
       {/* Top KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">

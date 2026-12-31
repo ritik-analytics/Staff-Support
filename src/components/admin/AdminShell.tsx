@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { APP_TEXT, getModuleLabel } from '../../lib/i18n';
 import { formatFriendlyError } from '../../lib/firebase';
+import { isPendingOnboarding } from '../../lib/onboardingApproval';
 import {
   adminUpdateWorkerAssignment,
   downloadCsv,
@@ -390,7 +391,7 @@ export function AdminShell({
       titleEn: 'Workforce & Payroll',
       titleHi: 'लेबर व सैलरी',
       items: [
-        { id: 'admin_crew', icon: Users },
+        { id: 'admin_crew', icon: Users, badge: roster.filter(isPendingOnboarding).length },
         { id: 'admin_salary', icon: Receipt },
         { id: 'admin_chat', icon: MessageCircle },
       ],

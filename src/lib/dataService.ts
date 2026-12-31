@@ -40,6 +40,21 @@ function makeEmployeeCode(uid: string): string {
   return `SVR-2026-${suffix}`;
 }
 
+import { parseOnboardingMeta, stripOnboardingTag } from './onboardingApproval';
+
+export class OnboardingGateError extends Error {
+  status: 'pending' | 'rejected';
+  reason: string;
+  entry: SiteRosterEntry;
+
+  constructor(status: 'pending' | 'rejected', reason: string, entry: SiteRosterEntry) {
+    super(status === 'pending' ? 'PENDING_ADMIN_APPROVAL' : 'ONBOARDING_REJECTED');
+    this.status = status;
+    this.reason = reason;
+    this.entry = entry;
+  }
+}
+
 export async function ensureWorkerProfile(user: User): Promise<WorkerProfile> {
   const path = `workers/${user.uid}`;
   const ref = doc(db, 'workers', user.uid);
@@ -63,6 +78,17 @@ export async function ensureWorkerProfile(user: User): Promise<WorkerProfile> {
       }
     }
 
+    // Gate new worker activation if Supervisor submitted profile and Admin hasn't approved yet
+    if (roster) {
+      const meta = parseOnboardingMeta(roster.department);
+      if (meta.status === 'pending') {
+        throw new OnboardingGateError('pending', '', roster);
+      }
+      if (meta.status === 'rejected') {
+        throw new OnboardingGateError('rejected', meta.reason, roster);
+      }
+    }
+
     const rawName = (
       roster?.fullName ||
       user.displayName ||
@@ -79,7 +105,9 @@ export async function ensureWorkerProfile(user: User): Promise<WorkerProfile> {
       mobile: roster?.mobile || '+91 98765 43210',
       address: 'Block C, Worker Camp Sector 18, Gurugram',
       designation: roster?.designation || 'Senior Pipe Fitter',
-      department: roster?.department || 'Civil & Mechanical Fabrication',
+      department: roster?.department
+        ? stripOnboardingTag(roster.department)
+        : 'Civil & Mechanical Fabrication',
       siteId: roster?.siteId || 'site_sector18_plant',
       siteName: roster?.siteName || 'SVR Sector 18 Industrial Plant',
       supervisorName: roster?.supervisorName || 'Vikram Singh',
@@ -120,6 +148,9 @@ export async function ensureWorkerProfile(user: User): Promise<WorkerProfile> {
     const created = await getDoc(ref);
     return created.data() as WorkerProfile;
   } catch (error) {
+    if (error instanceof OnboardingGateError) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

@@ -387,6 +387,7 @@ export function SupervisorShell({
             siteName={activeSiteName}
             supervisorName={supervisorDisplayName}
             supervisorEmail={user.email || ''}
+            isAdmin={isAdmin}
             workers={workers}
             roster={roster}
             onAddRosterWorker={(input) =>

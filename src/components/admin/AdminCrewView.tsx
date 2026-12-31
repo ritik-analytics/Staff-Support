@@ -1,5 +1,22 @@
 import { useMemo, useState } from 'react';
-import { Download, Edit3, Eye, Plus, Search, Trash2, Users } from 'lucide-react';
+import {
+  CheckCircle2,
+  Clock,
+  Download,
+  Edit3,
+  Eye,
+  Plus,
+  Search,
+  Trash2,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import {
+  encodeOnboardingDepartment,
+  isPendingOnboarding,
+  parseOnboardingMeta,
+} from '../../lib/onboardingApproval';
+import { appendAuditLog } from '../../lib/slaEngine';
 import type { Lang, SiteRosterEntry, WorkerProfile } from '../../types';
 import { BottomSheet, formatINR, SectionHeader } from '../ui/Primitives';
 
@@ -60,6 +77,8 @@ export function AdminCrewView({
   const [search, setSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
+  const [approvalBusyEmail, setApprovalBusyEmail] = useState<string | null>(null);
 
   const [email, setEmail] = useState('');
   const [employeeCode, setEmployeeCode] = useState('');
@@ -109,6 +128,85 @@ export function AdminCrewView({
     setKycExt(loadExtendedProfile(w.ownerId, w) as unknown as Record<string, unknown>);
   };
 
+  const pendingApprovals = useMemo(
+    () => roster.filter((entry) => isPendingOnboarding(entry)),
+    [roster]
+  );
+
+  const handleApproveRoster = async (entry: SiteRosterEntry) => {
+    setApprovalBusyEmail(entry.email);
+    try {
+      await onAddRosterWorker({
+        email: entry.email,
+        employeeCode: entry.employeeCode,
+        fullName: entry.fullName,
+        fatherName: entry.fatherName,
+        mobile: entry.mobile,
+        designation: entry.designation,
+        department: encodeOnboardingDepartment('approved', entry.department),
+        siteId: entry.siteId,
+        siteName: entry.siteName,
+        supervisorName: entry.supervisorName,
+        supervisorPhone: entry.supervisorPhone,
+        dailyWage: entry.dailyWage,
+        otRatePerHour: entry.otRatePerHour,
+        roomNumber: entry.roomNumber,
+        teamId: entry.teamId,
+        teamSize: entry.teamSize,
+        leaveBalance: entry.leaveBalance,
+        createdBy: entry.createdBy,
+      });
+      appendAuditLog({
+        actor: 'Admin',
+        role: 'admin',
+        action: 'ONBOARD_APPROVED',
+        entityType: 'request',
+        entityId: entry.employeeCode,
+        details: `${entry.fullName} · ${entry.siteId} · submitted by ${entry.createdBy}`,
+      });
+    } finally {
+      setApprovalBusyEmail(null);
+    }
+  };
+
+  const handleRejectRoster = async (entry: SiteRosterEntry) => {
+    const reason = (rejectReasons[entry.email] || '').trim() || 'Review wage/details';
+    setApprovalBusyEmail(entry.email);
+    try {
+      await onAddRosterWorker({
+        email: entry.email,
+        employeeCode: entry.employeeCode,
+        fullName: entry.fullName,
+        fatherName: entry.fatherName,
+        mobile: entry.mobile,
+        designation: entry.designation,
+        department: encodeOnboardingDepartment('rejected', entry.department, reason),
+        siteId: entry.siteId,
+        siteName: entry.siteName,
+        supervisorName: entry.supervisorName,
+        supervisorPhone: entry.supervisorPhone,
+        dailyWage: entry.dailyWage,
+        otRatePerHour: entry.otRatePerHour,
+        roomNumber: entry.roomNumber,
+        teamId: entry.teamId,
+        teamSize: entry.teamSize,
+        leaveBalance: entry.leaveBalance,
+        createdBy: entry.createdBy,
+      });
+      appendAuditLog({
+        actor: 'Admin',
+        role: 'admin',
+        action: 'ONBOARD_REJECTED',
+        entityType: 'request',
+        entityId: entry.employeeCode,
+        details: `${entry.fullName} · ${reason} · submitted by ${entry.createdBy}`,
+      });
+      setRejectReasons((prev) => ({ ...prev, [entry.email]: '' }));
+    } finally {
+      setApprovalBusyEmail(null);
+    }
+  };
+
   const filteredWorkers = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return workers;
@@ -133,7 +231,7 @@ export function AdminCrewView({
         fatherName: fatherName || 'Not Provided',
         mobile,
         designation,
-        department: 'Civil & Mechanical Fabrication',
+        department: encodeOnboardingDepartment('approved', 'Civil & Mechanical Fabrication'),
         siteId,
         siteName,
         supervisorName,
@@ -557,6 +655,100 @@ export function AdminCrewView({
         </form>
       ) : null}
 
+      {/* Pending New Worker Approvals (Created by Site Supervisors) */}
+      {pendingApprovals.length > 0 ? (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-5 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold text-amber-950 flex items-center gap-2">
+              <Clock className="w-4 h-4 text-amber-700" />
+              <span>
+                {lang === 'hi'
+                  ? `नए वर्कर स्वीकृति प्रतीक्षित (${pendingApprovals.length})`
+                  : `Pending New Worker Approvals (${pendingApprovals.length})`}
+              </span>
+            </h3>
+            <span className="text-[11px] font-medium text-amber-900">
+              {lang === 'hi'
+                ? 'सुपरवाइजर द्वारा भेजे गए प्रोफ़ाइल — स्वीकृति के बाद ही वर्कर लॉगिन कर सकेगा'
+                : 'Submitted by supervisors — workers can activate only after approval'}
+            </span>
+          </div>
+          <ul className="space-y-3">
+            {pendingApprovals.map((entry) => {
+              const meta = parseOnboardingMeta(entry.department);
+              const isBusy = approvalBusyEmail === entry.email;
+              return (
+                <li
+                  key={entry.id}
+                  className="bg-white border border-amber-200 rounded-xl p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-slate-900">
+                        {entry.fullName}{' '}
+                        <span className="font-mono text-xs font-normal text-slate-500">
+                          · {entry.employeeCode}
+                        </span>
+                      </p>
+                      <p className="text-xs font-mono text-slate-600 mt-0.5 break-all">
+                        {entry.email} · {entry.mobile || '—'}
+                      </p>
+                      <p className="text-xs text-slate-600 mt-1">
+                        <strong>{entry.designation}</strong> · {meta.cleanDepartment} ·{' '}
+                        {entry.siteName} ({entry.siteId})
+                      </p>
+                      <p className="text-xs font-mono text-slate-600 mt-0.5 tabular-nums">
+                        Father: {entry.fatherName} · {formatINR(entry.dailyWage)}/day ·{' '}
+                        {formatINR(entry.otRatePerHour)}/hr OT · {entry.teamId} · {entry.roomNumber} ·
+                        Leave {entry.leaveBalance}d
+                      </p>
+                      <p className="text-[11px] text-amber-800 mt-1 font-medium">
+                        {lang === 'hi' ? 'भेजा गया:' : 'Submitted by:'} {entry.supervisorName} ({entry.createdBy})
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={rejectReasons[entry.email] || ''}
+                      onChange={(e) =>
+                        setRejectReasons((prev) => ({ ...prev, [entry.email]: e.target.value }))
+                      }
+                      placeholder={
+                        lang === 'hi'
+                          ? 'अस्वीकृति कारण (केवल Reject के लिए)...'
+                          : 'Rejection reason (optional, for Reject only)...'
+                      }
+                      className="flex-1 h-10 rounded-xl border border-slate-200 px-3 text-xs"
+                    />
+                    <div className="flex flex-wrap gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleApproveRoster(entry)}
+                        className="min-h-[40px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>{isBusy ? '...' : lang === 'hi' ? 'स्वीकृत करें' : 'Approve & Activate'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void handleRejectRoster(entry)}
+                        className="min-h-[40px] px-3.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                      >
+                        <XCircle className="w-4 h-4" />
+                        <span>{lang === 'hi' ? 'अस्वीकृत करें' : 'Reject'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : null}
+
       {/* Search & Crew Directory Table */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
@@ -656,39 +848,72 @@ export function AdminCrewView({
           </p>
         ) : (
           <ul className="divide-y divide-slate-100">
-            {roster.map((entry) => (
-              <li
-                key={entry.id}
-                className="py-3 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900">
-                    {entry.fullName} · <span className="font-mono text-xs">{entry.email}</span>
-                  </p>
-                  <p className="text-xs text-slate-500 mt-0.5 font-mono">
-                    {entry.siteId} · {entry.employeeCode} · {entry.designation} ·{' '}
-                    {formatINR(entry.dailyWage)}/day ·{' '}
-                    {entry.claimedByUid
-                      ? lang === 'hi'
-                        ? 'ऐप से जुड़ चुका'
-                        : 'Claimed'
-                      : lang === 'hi'
-                        ? 'लॉगिन प्रतीक्षित'
-                        : 'Awaiting Sign-in'}
-                  </p>
-                </div>
-                {!entry.claimedByUid ? (
-                  <button
-                    type="button"
-                    onClick={() => onRemoveRosterWorker(entry.email)}
-                    className="min-h-[38px] px-3 rounded-xl border border-red-200 text-red-700 text-xs font-medium hover:bg-red-50 inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>{lang === 'hi' ? 'हटाएं' : 'Remove'}</span>
-                  </button>
-                ) : null}
-              </li>
-            ))}
+            {roster.map((entry) => {
+              const meta = parseOnboardingMeta(entry.department);
+              return (
+                <li
+                  key={entry.id}
+                  className="py-3 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-slate-900">
+                        {entry.fullName} · <span className="font-mono text-xs">{entry.email}</span>
+                      </p>
+                      {entry.claimedByUid ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          {lang === 'hi' ? 'सक्रिय' : 'Active'}
+                        </span>
+                      ) : meta.status === 'pending' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                          {lang === 'hi' ? 'स्वीकृति प्रतीक्षित' : 'Pending Approval'}
+                        </span>
+                      ) : meta.status === 'rejected' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-50 text-red-700 border border-red-200">
+                          {lang === 'hi' ? 'अस्वीकृत' : 'Rejected'}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          {lang === 'hi' ? 'स्वीकृत' : 'Approved'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5 font-mono">
+                      {entry.siteId} · {entry.employeeCode} · {entry.designation} ·{' '}
+                      {formatINR(entry.dailyWage)}/day · {meta.cleanDepartment}
+                    </p>
+                    {meta.status === 'rejected' && meta.reason ? (
+                      <p className="text-xs text-red-700 mt-0.5 font-medium">
+                        {lang === 'hi' ? 'कारण:' : 'Reason:'} {meta.reason}
+                      </p>
+                    ) : null}
+                  </div>
+                  {!entry.claimedByUid ? (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {meta.status !== 'approved' ? (
+                        <button
+                          type="button"
+                          disabled={approvalBusyEmail === entry.email}
+                          onClick={() => void handleApproveRoster(entry)}
+                          className="min-h-[38px] px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{lang === 'hi' ? 'स्वीकृत' : 'Approve'}</span>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => onRemoveRosterWorker(entry.email)}
+                        className="min-h-[38px] px-3 rounded-xl border border-red-200 text-red-700 text-xs font-medium hover:bg-red-50 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{lang === 'hi' ? 'हटाएं' : 'Remove'}</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

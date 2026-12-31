@@ -41,6 +41,7 @@ import {
   createGeneralComplaint,
   createWorkerRequest,
   ensureWorkerProfile,
+  OnboardingGateError,
   escalateGeneralComplaint,
   escalateWorkerRequest,
   markNotificationRead,
@@ -148,6 +149,7 @@ function WorkforceAppInner() {
   const [user, setUser] = useState<User | null>(null);
   const [portalMode, setPortalMode] = useState<PortalMode>(APP_FLAVOR);
   const [profile, setProfile] = useState<WorkerProfile | null>(null);
+  const [onboardingGate, setOnboardingGate] = useState<OnboardingGateError | null>(null);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [salarySlips, setSalarySlips] = useState<SalarySlip[]>([]);
   const [requests, setRequests] = useState<WorkerRequest[]>([]);
@@ -202,9 +204,17 @@ function WorkforceAppInner() {
     setLoadingData(true);
     try {
       const p = await ensureWorkerProfile(activeUser);
+      setOnboardingGate(null);
       setProfile(p);
       if (!langLockedByUserRef.current && (p.preferredLang === 'en' || p.preferredLang === 'hi')) {
         setLang(p.preferredLang);
+      }
+    } catch (e) {
+      if (e instanceof OnboardingGateError) {
+        setProfile(null);
+        setOnboardingGate(e);
+      } else {
+        throw e;
       }
     } finally {
       setLoadingData(false);
@@ -217,6 +227,7 @@ function WorkforceAppInner() {
       setUser(nextUser);
       if (!nextUser) {
         setProfile(null);
+        setOnboardingGate(null);
         setAttendance([]);
         setSalarySlips([]);
         setRequests([]);
@@ -263,11 +274,12 @@ function WorkforceAppInner() {
       portalMode === 'labour' &&
       user?.emailVerified &&
       !profile &&
+      !onboardingGate &&
       !loadingData
     ) {
       void bootstrapWorkerProfile(user);
     }
-  }, [portalMode, user, profile, loadingData, bootstrapWorkerProfile]);
+  }, [portalMode, user, profile, onboardingGate, loadingData, bootstrapWorkerProfile]);
 
   const activeWorkerUid =
     portalMode === 'labour' &&
@@ -470,6 +482,77 @@ function WorkforceAppInner() {
           APP_FLAVOR !== 'supervisor' ? () => setPortalMode('labour') : undefined
         }
       />
+    );
+  }
+
+  if (!loadingData && onboardingGate) {
+    const isRejected = onboardingGate.status === 'rejected';
+    const entry = onboardingGate.entry;
+    return (
+      <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center p-5">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 space-y-4 text-center shadow-sm">
+          <div
+            className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center ${
+              isRejected ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'
+            }`}
+          >
+            {isRejected ? <ShieldAlert className="w-6 h-6" /> : <Clock className="w-6 h-6" />}
+          </div>
+          <div>
+            <h1 className="text-lg font-bold text-slate-900">
+              {isRejected
+                ? lang === 'hi'
+                  ? 'प्रोफ़ाइल स्वीकृत नहीं हुआ'
+                  : 'Profile Not Approved'
+                : lang === 'hi'
+                  ? 'एडमिन स्वीकृति प्रतीक्षित है'
+                  : 'Pending Admin Approval'}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-600 mt-1.5 leading-relaxed">
+              {isRejected
+                ? lang === 'hi'
+                  ? 'आपके सुपरवाइजर द्वारा भेजा गया प्रोफ़ाइल अभी एडमिन द्वारा अस्वीकृत किया गया है। कृपया अपने सुपरवाइजर या एडमिन से संपर्क करें।'
+                  : 'Your new worker profile submitted by the site supervisor was rejected by Admin. Please contact your supervisor or Admin.'
+                : lang === 'hi'
+                  ? 'सुपरवाइजर ने आपका प्रोफ़ाइल बना दिया है। जैसे ही एडमिन इसे स्वीकृत (Approve) करेंगे, आपका SVR Labour ऐप चालू हो जाएगा।'
+                  : 'Your site supervisor has submitted your profile. Your SVR Labour account will activate as soon as Admin approves it.'}
+            </p>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-left text-xs space-y-1">
+            <p><span className="text-slate-500">{lang === 'hi' ? 'नाम:' : 'Name:'}</span> <strong>{entry.fullName}</strong></p>
+            <p><span className="text-slate-500">{lang === 'hi' ? 'आईडी:' : 'Code:'}</span> <strong className="font-mono">{entry.employeeCode}</strong></p>
+            <p><span className="text-slate-500">{lang === 'hi' ? 'साइट:' : 'Site:'}</span> <strong>{entry.siteName}</strong></p>
+            <p><span className="text-slate-500">{lang === 'hi' ? 'पद:' : 'Role:'}</span> <strong>{entry.designation}</strong></p>
+            <p><span className="text-slate-500">{lang === 'hi' ? 'सुपरवाइजर:' : 'Supervisor:'}</span> <strong>{entry.supervisorName}</strong></p>
+            {isRejected && onboardingGate.reason ? (
+              <p className="text-red-700 font-semibold pt-1">
+                {lang === 'hi' ? 'कारण:' : 'Reason:'} {onboardingGate.reason}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <button
+              type="button"
+              onClick={() => user && void bootstrapWorkerProfile(user)}
+              className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#0F1B2D] hover:bg-[#1B2D47] text-white text-sm font-semibold cursor-pointer"
+            >
+              {lang === 'hi' ? 'स्थिति दोबारा जांचें' : 'Check Approval Status'}
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="min-h-[44px] px-4 rounded-xl border border-slate-300 text-slate-800 text-sm font-medium cursor-pointer"
+            >
+              {t.logout}
+            </button>
+          </div>
+          <div className="pt-1 flex justify-center">
+            <LanguageSwitcher lang={lang} onSelectLang={handleSelectLang} />
+          </div>
+        </div>
+      </div>
     );
   }
 

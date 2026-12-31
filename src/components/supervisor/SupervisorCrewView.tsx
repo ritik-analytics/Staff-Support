@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import { Edit3, Plus, Trash2, Users } from 'lucide-react';
+import { CheckCircle2, Clock, Edit3, Plus, RefreshCw, Trash2, Users, XCircle } from 'lucide-react';
+import {
+  encodeOnboardingDepartment,
+  parseOnboardingMeta,
+} from '../../lib/onboardingApproval';
+import { appendAuditLog } from '../../lib/slaEngine';
 import type { Lang, SiteRosterEntry, WorkerProfile } from '../../types';
 import { formatINR, SectionHeader } from '../ui/Primitives';
 
@@ -9,6 +14,7 @@ export function SupervisorCrewView({
   siteName,
   supervisorName,
   supervisorEmail,
+  isAdmin = false,
   workers,
   roster,
   onAddRosterWorker,
@@ -20,6 +26,7 @@ export function SupervisorCrewView({
   siteName: string;
   supervisorName: string;
   supervisorEmail: string;
+  isAdmin?: boolean;
   workers: WorkerProfile[];
   roster: SiteRosterEntry[];
   onAddRosterWorker: (input: {
@@ -81,14 +88,16 @@ export function SupervisorCrewView({
     e.preventDefault();
     setBusy(true);
     try {
+      const targetStatus = isAdmin ? 'approved' : 'pending';
+      const code = employeeCode || `SVR-${Date.now().toString().slice(-4)}`;
       await onAddRosterWorker({
         email,
-        employeeCode: employeeCode || `SVR-${Date.now().toString().slice(-4)}`,
+        employeeCode: code,
         fullName,
         fatherName: fatherName || 'Mahesh Kumar',
         mobile,
         designation,
-        department: 'Civil & Mechanical Fabrication',
+        department: encodeOnboardingDepartment(targetStatus, 'Civil & Mechanical Fabrication'),
         siteId,
         siteName,
         supervisorName,
@@ -101,6 +110,14 @@ export function SupervisorCrewView({
         leaveBalance: Number(leaveBalance || 8),
         createdBy: supervisorEmail,
       });
+      appendAuditLog({
+        actor: supervisorName || supervisorEmail,
+        role: isAdmin ? 'admin' : 'supervisor',
+        action: isAdmin ? 'ONBOARD_APPROVED_DIRECT' : 'ONBOARD_SUBMITTED_FOR_APPROVAL',
+        entityType: 'request',
+        entityId: code,
+        details: `${fullName} · ${siteId} · ${designation} · ₹${dailyWage}/d`,
+      });
       setEmail('');
       setEmployeeCode('');
       setFullName('');
@@ -110,6 +127,22 @@ export function SupervisorCrewView({
     } finally {
       setBusy(false);
     }
+  };
+
+  const openResubmit = (entry: SiteRosterEntry) => {
+    setEmail(entry.email);
+    setEmployeeCode(entry.employeeCode);
+    setFullName(entry.fullName);
+    setFatherName(entry.fatherName);
+    setMobile(entry.mobile);
+    setDesignation(entry.designation);
+    setDailyWage(String(entry.dailyWage));
+    setOtRate(String(entry.otRatePerHour));
+    setRoomNumber(entry.roomNumber);
+    setTeamId(entry.teamId);
+    setLeaveBalance(String(entry.leaveBalance));
+    setShowAdd(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const openEdit = (w: WorkerProfile) => {
@@ -141,14 +174,18 @@ export function SupervisorCrewView({
     }
   };
 
+  const pendingCount = roster.filter(
+    (r) => !r.claimedByUid && parseOnboardingMeta(r.department).status === 'pending'
+  ).length;
+
   return (
     <div className="space-y-5">
       <SectionHeader
         title={lang === 'hi' ? 'साइट लेबर टीम व नया जोड़ें' : 'Site Crew & Onboarding'}
         subtitle={
           lang === 'hi'
-            ? 'यहाँ ईमेल से जोड़ा गया वर्कर SVR Labour ऐप में लॉगिन करते ही स्वतः इसी साइट से जुड़ जाएगा'
-            : 'Pre-registered workers auto-link to this site on their first SVR Labour login'
+            ? 'सुपरवाइजर द्वारा बनाया गया नया प्रोफ़ाइल पहले एडमिन स्वीकृति के लिए जाएगा — स्वीकृति मिलते ही वर्कर लॉगिन कर सकेगा'
+            : 'New worker profiles created here go to Admin for approval before activation'
         }
         action={
           <button
@@ -157,19 +194,47 @@ export function SupervisorCrewView({
             className="min-h-[44px] px-4 rounded-xl bg-[#0F1B2D] hover:bg-[#1B2D47] text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
           >
             <Plus className="w-4 h-4 text-amber-400" />
-            <span>{lang === 'hi' ? 'नया वर्कर जोड़ें' : 'Add Worker'}</span>
+            <span>
+              {lang === 'hi' ? 'नया प्रोफ़ाइल बनाएं' : 'Create Worker Profile'}
+            </span>
           </button>
         }
       />
+
+      {pendingCount > 0 ? (
+        <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-950 flex items-center gap-2">
+          <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+          <span>
+            {lang === 'hi'
+              ? `${pendingCount} नए वर्कर प्रोफ़ाइल एडमिन की स्वीकृति (Approval) की प्रतीक्षा में हैं।`
+              : `${pendingCount} new worker profile(s) are waiting for Admin approval.`}
+          </span>
+        </div>
+      ) : null}
 
       {showAdd ? (
         <form
           onSubmit={handleAdd}
           className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-4"
         >
-          <h3 className="text-base font-bold text-slate-900">
-            {lang === 'hi' ? 'नया वर्कर रजिस्टर करें' : 'Pre-Register Site Worker'}
-          </h3>
+          <div>
+            <h3 className="text-base font-bold text-slate-900">
+              {isAdmin
+                ? lang === 'hi'
+                  ? 'नया वर्कर रजिस्टर करें (सीधे स्वीकृत)'
+                  : 'Register Site Worker (Auto-Approved)'
+                : lang === 'hi'
+                  ? 'नया वर्कर प्रोफ़ाइल बनाएं (एडमिन स्वीकृति के लिए)'
+                  : 'Submit New Worker Profile for Admin Approval'}
+            </h3>
+            {!isAdmin ? (
+              <p className="text-xs text-amber-700 mt-0.5">
+                {lang === 'hi'
+                  ? 'सेव करने पर यह प्रोफ़ाइल SVR Admin ऐप में "Pending Approval" सूची में दिखाई देगा।'
+                  : 'Upon saving, this profile appears in the SVR Admin app under Pending Approval.'}
+              </p>
+            ) : null}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -317,7 +382,15 @@ export function SupervisorCrewView({
               disabled={busy}
               className="min-h-[44px] px-6 rounded-xl bg-[#0F1B2D] text-white text-sm font-semibold cursor-pointer"
             >
-              {busy ? '...' : lang === 'hi' ? 'वर्कर सेव करें' : 'Save Worker'}
+              {busy
+                ? '...'
+                : isAdmin
+                  ? lang === 'hi'
+                    ? 'वर्कर सेव करें'
+                    : 'Save & Approve Worker'
+                  : lang === 'hi'
+                    ? 'स्वीकृति के लिए एडमिन को भेजें'
+                    : 'Submit for Admin Approval'}
             </button>
             <button
               type="button"
@@ -486,38 +559,75 @@ export function SupervisorCrewView({
           </p>
         ) : (
           <ul className="divide-y divide-slate-100">
-            {roster.map((entry) => (
-              <li
-                key={entry.id}
-                className="py-3 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900">
-                    {entry.fullName} · <span className="font-mono text-xs">{entry.email}</span>
-                  </p>
-                  <p className="text-xs text-slate-500 mt-0.5 font-mono">
-                    {entry.employeeCode} · {entry.designation} · {formatINR(entry.dailyWage)}/day ·{' '}
-                    {entry.claimedByUid
-                      ? lang === 'hi'
-                        ? 'ऐप से जुड़ चुका'
-                        : 'Claimed'
-                      : lang === 'hi'
-                        ? 'लॉगिन प्रतीक्षित'
-                        : 'Awaiting Sign-in'}
-                  </p>
-                </div>
-                {!entry.claimedByUid ? (
-                  <button
-                    type="button"
-                    onClick={() => onRemoveRosterWorker(entry.email)}
-                    className="min-h-[38px] px-3 rounded-xl border border-red-200 text-red-700 text-xs font-medium hover:bg-red-50 inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>{lang === 'hi' ? 'हटाएं' : 'Remove'}</span>
-                  </button>
-                ) : null}
-              </li>
-            ))}
+            {roster.map((entry) => {
+              const meta = parseOnboardingMeta(entry.department);
+              return (
+                <li
+                  key={entry.id}
+                  className="py-3.5 first:pt-0 last:pb-0 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-slate-900">
+                        {entry.fullName} · <span className="font-mono text-xs">{entry.email}</span>
+                      </p>
+                      {entry.claimedByUid ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          <CheckCircle2 className="w-3 h-3" />
+                          {lang === 'hi' ? 'सक्रिय' : 'Active'}
+                        </span>
+                      ) : meta.status === 'pending' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                          <Clock className="w-3 h-3" />
+                          {lang === 'hi' ? 'एडमिन स्वीकृति प्रतीक्षित' : 'Pending Admin Approval'}
+                        </span>
+                      ) : meta.status === 'rejected' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-50 text-red-700 border border-red-200">
+                          <XCircle className="w-3 h-3" />
+                          {lang === 'hi' ? 'अस्वीकृत' : 'Rejected'}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          <CheckCircle2 className="w-3 h-3" />
+                          {lang === 'hi' ? 'स्वीकृत · लॉगिन हेतु तैयार' : 'Approved · Ready to Login'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5 font-mono">
+                      {entry.employeeCode} · {entry.designation} · {formatINR(entry.dailyWage)}/day ·{' '}
+                      {meta.cleanDepartment}
+                    </p>
+                    {meta.status === 'rejected' && meta.reason ? (
+                      <p className="text-xs text-red-700 mt-0.5 font-medium">
+                        {lang === 'hi' ? 'कारण:' : 'Reason:'} {meta.reason}
+                      </p>
+                    ) : null}
+                  </div>
+                  {!entry.claimedByUid ? (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {meta.status === 'rejected' ? (
+                        <button
+                          type="button"
+                          onClick={() => openResubmit(entry)}
+                          className="min-h-[38px] px-3 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-semibold hover:bg-amber-100 inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          <span>{lang === 'hi' ? 'सुधार कर दोबारा भेजें' : 'Edit & Resubmit'}</span>
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => onRemoveRosterWorker(entry.email)}
+                        className="min-h-[38px] px-3 rounded-xl border border-red-200 text-red-700 text-xs font-medium hover:bg-red-50 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{lang === 'hi' ? 'हटाएं' : 'Remove'}</span>
+                      </button>
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
