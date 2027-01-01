@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, HardHat, KeyRound, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, Clock, HardHat, KeyRound, ShieldAlert } from 'lucide-react';
 import { PPE_KIT_BANNER_URL } from '../../lib/firebase';
 import { APP_TEXT, SAFETY_ITEMS } from '../../lib/i18n';
 import { evaluateRequestSla, loadSlaConfig } from '../../lib/slaEngine';
@@ -10,13 +10,12 @@ export function SafetyPpeView({
   lang,
   requests,
   onCreateSafetyRequest,
-  onConfirmOtp,
   onReportNotReceived,
 }: {
   lang: Lang;
   requests: WorkerRequest[];
   onCreateSafetyRequest: (itemKey: string, itemLabel: string, qty: number, reason: string) => Promise<void>;
-  onConfirmOtp: (requestId: string) => Promise<void>;
+  onConfirmOtp?: (requestId: string) => Promise<void>;
   onReportNotReceived: (requestId: string) => Promise<void>;
 }) {
   const t = APP_TEXT[lang];
@@ -24,8 +23,6 @@ export function SafetyPpeView({
   const [qty, setQty] = useState(1);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
-  const [otpErr, setOtpErr] = useState<Record<string, string>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -48,22 +45,6 @@ export function SafetyPpeView({
     } finally {
       setBusy(false);
     }
-  };
-
-  const handleOtpConfirm = async (req: WorkerRequest) => {
-    const typed = (otpInputs[req.id] || '').trim();
-    if (req.otpCode && typed !== req.otpCode) {
-      setOtpErr((prev) => ({
-        ...prev,
-        [req.id]:
-          lang === 'hi'
-            ? `गलत OTP। कृपया सही 4-अंकीय OTP दर्ज करें।`
-            : `Incorrect OTP. Please enter the matching 4-digit code.`,
-      }));
-      return;
-    }
-    setOtpErr((prev) => ({ ...prev, [req.id]: '' }));
-    await onConfirmOtp(req.id);
   };
 
   return (
@@ -241,50 +222,37 @@ export function SafetyPpeView({
                   ) : null}
 
                   {req.status === 'ready' && !req.otpConfirmed ? (
-                    <div className="rounded-xl bg-blue-50 border border-blue-200 p-3.5 space-y-2.5">
-                      <div className="flex items-center gap-2 text-xs font-semibold text-blue-900">
-                        <KeyRound className="w-4 h-4" />
-                        <span>
-                          {lang === 'hi'
-                            ? `प्राप्ति की पुष्टि करें (आपका स्टोर OTP: ${req.otpCode || '—'})`
-                            : `Confirm pickup with your store OTP: ${req.otpCode || '—'}`}
+                    <div className="rounded-xl bg-amber-50 border border-amber-300 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-start gap-2.5 text-amber-950 min-w-0">
+                          <KeyRound className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                          <div className="text-xs">
+                            <p className="font-bold text-sm">
+                              {lang === 'hi'
+                                ? 'सुपरवाइजर को यह OTP बताएं'
+                                : 'Share This OTP With Your Supervisor'}
+                            </p>
+                            <p className="text-amber-900 mt-0.5 leading-relaxed">
+                              {lang === 'hi'
+                                ? 'PPE सामान मिल जाने के बाद यह 4-अंकीय OTP सुपरवाइजर को बताएं — सुपरवाइजर अपने ऐप में OTP डालकर पुष्टि करेगा।'
+                                : 'Once you receive your PPE kit, tell this 4-digit OTP to your supervisor. The supervisor will enter it in their app to confirm handover.'}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-2xl font-extrabold font-mono tracking-widest text-[#0F1B2D] bg-white border-2 border-amber-400 rounded-xl px-4 py-2 shrink-0">
+                          {req.otpCode || '—'}
                         </span>
                       </div>
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={4}
-                          placeholder="4-digit OTP"
-                          value={otpInputs[req.id] || ''}
-                          onChange={(e) =>
-                            setOtpInputs((prev) => ({
-                              ...prev,
-                              [req.id]: e.target.value.replace(/\D/g, '').slice(0, 4),
-                            }))
-                          }
-                          className="h-11 sm:w-36 rounded-xl border border-blue-300 bg-white px-3 text-sm font-mono tracking-widest focus:outline-none focus:border-blue-700"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleOtpConfirm(req)}
-                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-4 h-4" />
-                          <span>{lang === 'hi' ? 'सामान प्राप्त हुआ' : 'Confirm Received'}</span>
-                        </button>
+                      <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
                           onClick={() => onReportNotReceived(req.id)}
-                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-xl border border-red-200 bg-white text-red-700 text-xs font-semibold hover:bg-red-50 whitespace-nowrap cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 rounded-xl border border-red-200 bg-white text-red-700 text-xs font-semibold hover:bg-red-50 whitespace-nowrap cursor-pointer"
                         >
-                          <ShieldAlert className="w-4 h-4" />
-                          <span>{lang === 'hi' ? 'नहीं मिला रिपोर्ट करें' : 'Report Not Received'}</span>
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          <span>{lang === 'hi' ? 'सामान नहीं मिला रिपोर्ट करें' : 'Report Not Received'}</span>
                         </button>
                       </div>
-                      {otpErr[req.id] ? (
-                        <p className="text-xs text-red-700 font-medium">{otpErr[req.id]}</p>
-                      ) : null}
                     </div>
                   ) : null}
                 </li>

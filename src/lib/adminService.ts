@@ -250,11 +250,23 @@ export async function adminUpdateWorkerAssignment(
     roomNumber: string;
     teamId: string;
     leaveBalance: number;
+    fullName?: string;
+    fatherName?: string;
+    dob?: string;
+    mobile?: string;
+    address?: string;
+    department?: string;
+    bankName?: string;
+    bankAccountMasked?: string;
+    bankStatus?: 'verified' | 'pending' | 'update_requested';
+    emergencyContactName?: string;
+    emergencyContactPhone?: string;
+    bloodGroup?: string;
   }
 ): Promise<void> {
   const path = `workers/${workerId}`;
   try {
-    await updateDoc(doc(db, 'workers', workerId), {
+    const payload: Record<string, unknown> = {
       siteId: cleanStr(updates.siteId, 64),
       siteName: cleanStr(updates.siteName, 120),
       supervisorName: cleanStr(updates.supervisorName, 100),
@@ -266,10 +278,92 @@ export async function adminUpdateWorkerAssignment(
       teamId: cleanStr(updates.teamId, 64),
       leaveBalance: Math.max(0, Math.min(60, Number(updates.leaveBalance))),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (updates.fullName !== undefined && updates.fullName.trim().length >= 2) {
+      payload.fullName = cleanStr(updates.fullName, 100);
+    }
+    if (updates.fatherName !== undefined && updates.fatherName.trim().length >= 2) {
+      payload.fatherName = cleanStr(updates.fatherName, 100);
+    }
+    if (updates.dob !== undefined) payload.dob = cleanStr(updates.dob, 20);
+    if (updates.mobile !== undefined) payload.mobile = cleanStr(updates.mobile, 20);
+    if (updates.address !== undefined) payload.address = cleanStr(updates.address, 300);
+    if (updates.department !== undefined && updates.department.trim()) {
+      payload.department = cleanStr(updates.department, 80);
+    }
+    if (updates.bankName !== undefined) payload.bankName = cleanStr(updates.bankName, 80);
+    if (updates.bankAccountMasked !== undefined) {
+      payload.bankAccountMasked = cleanStr(updates.bankAccountMasked, 40);
+    }
+    if (updates.bankStatus !== undefined) payload.bankStatus = updates.bankStatus;
+    if (updates.emergencyContactName !== undefined) {
+      payload.emergencyContactName = cleanStr(updates.emergencyContactName, 100);
+    }
+    if (updates.emergencyContactPhone !== undefined) {
+      payload.emergencyContactPhone = cleanStr(updates.emergencyContactPhone, 20);
+    }
+    if (updates.bloodGroup !== undefined) payload.bloodGroup = cleanStr(updates.bloodGroup, 10);
+
+    await updateDoc(doc(db, 'workers', workerId), payload);
+
+    // Push live confirmation notification to worker app
+    try {
+      const { addDoc } = await import('firebase/firestore');
+      await addDoc(collection(db, 'workers', workerId, 'notifications'), {
+        ownerId: workerId,
+        category: 'general',
+        titleEn: 'Profile Updated by Admin',
+        titleHi: 'एडमिन द्वारा आपकी प्रोफ़ाइल अपडेट की गई',
+        messageEn: 'Your personal, site, wage, or bank details have been updated live in your app.',
+        messageHi: 'आपका व्यक्तिगत, साइट, वेतन या बैंक विवरण ऐप में लाइव अपडेट हो गया है।',
+        isRead: false,
+        dateLabel: new Date().toISOString().slice(0, 10),
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal if notif write fails
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function sendLiveBroadcastToWorkers(
+  workers: WorkerProfile[],
+  input: {
+    siteId: string; // 'all' or specific siteId
+    title: string;
+    message: string;
+    category: 'general' | 'safety' | 'salary' | 'attendance' | 'leave';
+  }
+): Promise<number> {
+  const { setDoc } = await import('firebase/firestore');
+  const today = new Date().toISOString().slice(0, 10);
+  const targets =
+    input.siteId && input.siteId !== 'all'
+      ? workers.filter((w) => w.siteId === input.siteId)
+      : workers;
+  let sent = 0;
+  for (const w of targets) {
+    try {
+      const notifId = `bcast_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      await setDoc(doc(db, 'workers', w.ownerId, 'notifications', notifId), {
+        ownerId: w.ownerId,
+        category: input.category,
+        titleEn: cleanStr(input.title, 120),
+        titleHi: cleanStr(input.title, 120),
+        messageEn: cleanStr(input.message, 400),
+        messageHi: cleanStr(input.message, 400),
+        isRead: false,
+        dateLabel: today,
+        createdAt: serverTimestamp(),
+      });
+      sent += 1;
+    } catch {
+      // Continue notifying remaining workers
+    }
+  }
+  return sent;
 }
 
 export function downloadCsv(

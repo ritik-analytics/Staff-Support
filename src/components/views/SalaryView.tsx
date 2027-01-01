@@ -4,6 +4,8 @@ import { CheckCircle2, Download, FileWarning, Printer, ShieldCheck } from 'lucid
 import { loadExtendedProfile } from '../../lib/employeeProfileStore';
 import { APP_TEXT } from '../../lib/i18n';
 import { amountInWordsEn, amountInWordsHi } from '../../lib/numberToWords';
+import { loadWorkerPayrollConfig } from '../../lib/payrollConfigStore';
+import { downloadSalarySlipPdf } from '../../lib/salaryPdfGenerator';
 import type { AttendanceRecord, Lang, SalarySlip, WorkerProfile, WorkerRequest } from '../../types';
 import { BottomSheet, formatINR, SectionHeader, StatusText } from '../ui/Primitives';
 
@@ -42,6 +44,48 @@ export function SalaryView({
   const latestDay = attendance[0];
   const disputes = requests.filter((r) => r.requestType === 'salary_dispute');
   const ext = useMemo(() => loadExtendedProfile(profile.ownerId, profile), [profile]);
+  const payrollCfg = useMemo(() => loadWorkerPayrollConfig(profile.ownerId), [profile.ownerId]);
+
+  const activeMonthKey = activeSlip?.monthKey || new Date().toISOString().slice(0, 7);
+  const monthAtt = attendance.filter((a) => a.date.startsWith(activeMonthKey));
+  const monthOtHours = activeSlip?.totalOtHours ?? monthAtt.reduce((s, a) => s + a.otHours, 0);
+  const monthOtAmount = activeSlip?.otAmount ?? monthAtt.reduce((s, a) => s + a.otEarning, 0);
+  const monthAdvanceFromReqs = requests
+    .filter(
+      (r) =>
+        (r.requestType === 'advance' || r.requestType === 'urgent_money') &&
+        ['approved', 'confirmed', 'resolved'].includes(r.status) &&
+        (r.targetDate || '').startsWith(activeMonthKey)
+    )
+    .reduce((s, r) => s + Number(r.amount || 0), 0);
+  const monthAdvanceDed = Math.max(activeSlip?.advanceDeduction || 0, monthAdvanceFromReqs);
+  const monthGross =
+    activeSlip?.grossSalary && activeSlip.grossSalary > 0
+      ? activeSlip.grossSalary
+      : payrollCfg.payMode === 'monthly_fixed' && payrollCfg.fixedMonthlySalary > 0
+        ? payrollCfg.fixedMonthlySalary + monthOtAmount
+        : monthAtt.reduce((s, a) => s + a.grossEarning, 0);
+  const monthNet =
+    activeSlip?.netPayable !== undefined
+      ? activeSlip.netPayable
+      : Math.max(0, monthGross - monthAdvanceDed);
+  void latestDay;
+
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const handleDownloadPdf = async () => {
+    if (!activeSlip) return;
+    setPdfBusy(true);
+    try {
+      await downloadSalarySlipPdf({
+        profile,
+        ext,
+        cfg: payrollCfg,
+        slip: activeSlip,
+      });
+    } finally {
+      setPdfBusy(false);
+    }
+  };
 
   const slipId = activeSlip
     ? `SVR-${activeSlip.monthKey}-${profile.employeeCode}`
@@ -240,40 +284,49 @@ export function SalaryView({
         />
       </div>
 
-      {/* Daily Earning Summary */}
+      {/* Monthly Salary Summary (Net, OT, Gross, Advance Deduction) */}
       <div className="bg-white border border-slate-200/90 rounded-2xl p-5 no-print">
         <div className="flex items-center justify-between gap-2 mb-3">
           <h3 className="text-sm font-semibold text-slate-900">
-            {lang === 'hi' ? 'दैनिक कमाई विवरण' : 'Daily Earning Summary'}
+            {lang === 'hi' ? 'मासिक सैलरी सारांश' : 'Monthly Salary Summary'}
           </h3>
           <span className="text-xs font-mono text-slate-500">
-            {latestDay ? latestDay.date : `${formatINR(profile.dailyWage)}/day`}
+            {activeSlip ? activeSlip.monthLabel : activeMonthKey} ·{' '}
+            {payrollCfg.payMode === 'monthly_fixed'
+              ? lang === 'hi'
+                ? 'मासिक फिक्स'
+                : 'Fixed Monthly'
+              : lang === 'hi'
+                ? 'दैनिक मजदूरी'
+                : 'Daily Wage'}
           </span>
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 border-t border-slate-100 pt-4">
           <div>
-            <p className="text-xs text-slate-500">{lang === 'hi' ? 'सामान्य ड्यूटी' : 'Normal Duty'}</p>
-            <p className="text-lg font-bold text-slate-900 font-mono tabular-nums mt-1">
-              {formatINR(latestDay ? latestDay.normalEarning : profile.dailyWage)}
+            <p className="text-xs text-slate-500">{lang === 'hi' ? 'कुल देय (Net Amount)' : 'Net Amount'}</p>
+            <p className="text-lg font-bold text-emerald-700 font-mono tabular-nums mt-1">
+              {formatINR(monthNet)}
             </p>
           </div>
           <div>
             <p className="text-xs text-slate-500">
-              {lang === 'hi' ? `ओवरटाइम (${latestDay?.otHours ?? 0}h)` : `OT (${latestDay?.otHours ?? 0} hrs)`}
+              {lang === 'hi' ? `कुल OT (${monthOtHours}h)` : `Total OT (${monthOtHours} hrs)`}
             </p>
             <p className="text-lg font-bold text-amber-700 font-mono tabular-nums mt-1">
-              {formatINR(latestDay ? latestDay.otEarning : 0)}
+              {formatINR(monthOtAmount)}
             </p>
           </div>
           <div>
-            <p className="text-xs text-slate-500">{lang === 'hi' ? 'कुल कमाई' : 'Gross Earning'}</p>
+            <p className="text-xs text-slate-500">{lang === 'hi' ? 'कुल ग्रॉस (Gross)' : 'Gross Salary'}</p>
             <p className="text-lg font-bold text-slate-900 font-mono tabular-nums mt-1">
-              {formatINR(latestDay ? latestDay.grossEarning : 0)}
+              {formatINR(monthGross)}
             </p>
           </div>
           <div>
-            <p className="text-xs text-slate-500">{lang === 'hi' ? 'एडवांस कटौती' : 'Advance Deduction'}</p>
-            <p className="text-lg font-bold text-slate-900 font-mono tabular-nums mt-1">₹0</p>
+            <p className="text-xs text-slate-500">{lang === 'hi' ? 'एडवांस कटौती (इस माह)' : 'Advance Deduction'}</p>
+            <p className="text-lg font-bold text-rose-700 font-mono tabular-nums mt-1">
+              {formatINR(monthAdvanceDed)}
+            </p>
           </div>
         </div>
       </div>
@@ -300,22 +353,23 @@ export function SalaryView({
               );
             })}
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              disabled={pdfBusy}
+              onClick={() => void handleDownloadPdf()}
+              className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-[#0F1B2D] text-white text-xs font-semibold hover:bg-[#1B2D47] whitespace-nowrap cursor-pointer disabled:opacity-60"
             >
-              <Printer className="w-4 h-4" />
-              <span>{lang === 'hi' ? 'PDF / प्रिंट' : 'Save PDF / Print'}</span>
+              <Download className="w-4 h-4 text-amber-400" />
+              <span>{pdfBusy ? '...' : lang === 'hi' ? 'PDF डाउनलोड / शेयर' : 'Download PDF Slip'}</span>
             </button>
             <button
               type="button"
               onClick={handleDownloadHtmlSlip}
-              className="inline-flex items-center gap-1.5 min-h-[42px] px-4 rounded-xl bg-[#0F1B2D] text-white text-xs font-semibold hover:bg-[#1B2D47] whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-[42px] px-3.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
             >
-              <Download className="w-4 h-4 text-amber-400" />
-              <span>{lang === 'hi' ? 'स्लिप डाउनलोड' : 'Download Slip'}</span>
+              <Printer className="w-4 h-4" />
+              <span>{lang === 'hi' ? 'HTML स्लिप' : 'HTML Slip'}</span>
             </button>
           </div>
         </div>

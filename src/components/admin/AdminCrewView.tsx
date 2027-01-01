@@ -16,6 +16,11 @@ import {
   isPendingOnboarding,
   parseOnboardingMeta,
 } from '../../lib/onboardingApproval';
+import {
+  loadWorkerPayrollConfig,
+  saveWorkerPayrollConfig,
+  type PayMode,
+} from '../../lib/payrollConfigStore';
 import { appendAuditLog } from '../../lib/slaEngine';
 import type { Lang, SiteRosterEntry, WorkerProfile } from '../../types';
 import { BottomSheet, formatINR, SectionHeader } from '../ui/Primitives';
@@ -70,6 +75,18 @@ export function AdminCrewView({
       roomNumber: string;
       teamId: string;
       leaveBalance: number;
+      fullName?: string;
+      fatherName?: string;
+      dob?: string;
+      mobile?: string;
+      address?: string;
+      department?: string;
+      bankName?: string;
+      bankAccountMasked?: string;
+      bankStatus?: 'verified' | 'pending' | 'update_requested';
+      emergencyContactName?: string;
+      emergencyContactPhone?: string;
+      bloodGroup?: string;
     }
   ) => Promise<void>;
   onExportCrewCsv: () => void;
@@ -106,6 +123,26 @@ export function AdminCrewView({
   const [editRoom, setEditRoom] = useState('');
   const [editTeam, setEditTeam] = useState('');
   const [editLeave, setEditLeave] = useState('');
+  const [editFullName, setEditFullName] = useState('');
+  const [editFatherName, setEditFatherName] = useState('');
+  const [editDob, setEditDob] = useState('');
+  const [editMobile, setEditMobile] = useState('');
+  const [editAddress, setEditAddress] = useState('');
+  const [editDepartment, setEditDepartment] = useState('');
+  const [editBankName, setEditBankName] = useState('');
+  const [editBankAcct, setEditBankAcct] = useState('');
+  const [editBankStatus, setEditBankStatus] = useState<'verified' | 'pending' | 'update_requested'>('verified');
+  const [editEmergencyName, setEditEmergencyName] = useState('');
+  const [editEmergencyPhone, setEditEmergencyPhone] = useState('');
+  const [editBlood, setEditBlood] = useState('');
+  // Persistent Corporate Payroll Settings (Monthly Fixed vs Daily Wage + Allowances)
+  const [editPayMode, setEditPayMode] = useState<PayMode>('daily_wage');
+  const [editFixedSalary, setEditFixedSalary] = useState('0');
+  const [editHra, setEditHra] = useState('0');
+  const [editMobileAllow, setEditMobileAllow] = useState('0');
+  const [editPerfPay, setEditPerfPay] = useState('0');
+  const [editIncentive, setEditIncentive] = useState('0');
+  const [editTaxRegime, setEditTaxRegime] = useState<'New Tax Regime' | 'Old Tax Regime'>('New Tax Regime');
 
   const [kycWorker, setKycWorker] = useState<WorkerProfile | null>(null);
   const [kycExt, setKycExt] = useState<Record<string, unknown> | null>(null);
@@ -267,6 +304,26 @@ export function AdminCrewView({
     setEditRoom(w.roomNumber);
     setEditTeam(w.teamId);
     setEditLeave(String(w.leaveBalance));
+    setEditFullName(w.fullName);
+    setEditFatherName(w.fatherName);
+    setEditDob(w.dob);
+    setEditMobile(w.mobile);
+    setEditAddress(w.address);
+    setEditDepartment(w.department);
+    setEditBankName(w.bankName);
+    setEditBankAcct(w.bankAccountMasked);
+    setEditBankStatus(w.bankStatus);
+    setEditEmergencyName(w.emergencyContactName);
+    setEditEmergencyPhone(w.emergencyContactPhone);
+    setEditBlood(w.bloodGroup);
+    const cfg = loadWorkerPayrollConfig(w.ownerId);
+    setEditPayMode(cfg.payMode);
+    setEditFixedSalary(String(cfg.fixedMonthlySalary || 0));
+    setEditHra(String(cfg.hraMonthly || 0));
+    setEditMobileAllow(String(cfg.mobileAllowance || 0));
+    setEditPerfPay(String(cfg.performancePay || 0));
+    setEditIncentive(String(cfg.monthlyIncentive || 0));
+    setEditTaxRegime(cfg.taxRegime);
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -285,6 +342,29 @@ export function AdminCrewView({
         roomNumber: editRoom,
         teamId: editTeam,
         leaveBalance: Number(editLeave || 0),
+        fullName: editFullName,
+        fatherName: editFatherName,
+        dob: editDob,
+        mobile: editMobile,
+        address: editAddress,
+        department: editDepartment,
+        bankName: editBankName,
+        bankAccountMasked: editBankAcct,
+        bankStatus: editBankStatus,
+        emergencyContactName: editEmergencyName,
+        emergencyContactPhone: editEmergencyPhone,
+        bloodGroup: editBlood,
+      });
+      const existingCfg = loadWorkerPayrollConfig(editing.ownerId);
+      saveWorkerPayrollConfig(editing.ownerId, {
+        ...existingCfg,
+        payMode: editPayMode,
+        fixedMonthlySalary: Math.max(0, Number(editFixedSalary || 0)),
+        hraMonthly: Math.max(0, Number(editHra || 0)),
+        mobileAllowance: Math.max(0, Number(editMobileAllow || 0)),
+        performancePay: Math.max(0, Number(editPerfPay || 0)),
+        monthlyIncentive: Math.max(0, Number(editIncentive || 0)),
+        taxRegime: editTaxRegime,
       });
       setEditing(null);
     } finally {
@@ -635,6 +715,228 @@ export function AdminCrewView({
                 className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono"
               />
             </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {lang === 'hi' ? 'पूरा नाम' : 'Full Name'}
+              </label>
+              <input
+                type="text"
+                required
+                value={editFullName}
+                onChange={(e) => setEditFullName(e.target.value)}
+                className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {lang === 'hi' ? 'पिता का नाम' : 'Father Name'}
+              </label>
+              <input
+                type="text"
+                required
+                value={editFatherName}
+                onChange={(e) => setEditFatherName(e.target.value)}
+                className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {lang === 'hi' ? 'मोबाइल नंबर' : 'Mobile'}
+              </label>
+              <input
+                type="text"
+                value={editMobile}
+                onChange={(e) => setEditMobile(e.target.value)}
+                className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {lang === 'hi' ? 'जन्मतिथि / ब्लड ग्रुप' : 'DOB / Blood Group'}
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="text"
+                  value={editDob}
+                  onChange={(e) => setEditDob(e.target.value)}
+                  placeholder="YYYY-MM-DD"
+                  className="w-full h-10 rounded-xl border border-slate-300 bg-white px-2 text-xs font-mono"
+                />
+                <input
+                  type="text"
+                  value={editBlood}
+                  onChange={(e) => setEditBlood(e.target.value)}
+                  placeholder="B+"
+                  className="w-full h-10 rounded-xl border border-slate-300 bg-white px-2 text-xs"
+                />
+              </div>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {lang === 'hi' ? 'पता' : 'Address'}
+              </label>
+              <input
+                type="text"
+                value={editAddress}
+                onChange={(e) => setEditAddress(e.target.value)}
+                className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {lang === 'hi' ? 'विभाग (Department)' : 'Department'}
+              </label>
+              <input
+                type="text"
+                value={editDepartment}
+                onChange={(e) => setEditDepartment(e.target.value)}
+                className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {lang === 'hi' ? 'बैंक का नाम' : 'Bank Name'}
+              </label>
+              <input
+                type="text"
+                value={editBankName}
+                onChange={(e) => setEditBankName(e.target.value)}
+                className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {lang === 'hi' ? 'बैंक खाता नंबर (e.g. XXXX8069)' : 'Bank Account (e.g. XXXX8069)'}
+              </label>
+              <input
+                type="text"
+                value={editBankAcct}
+                onChange={(e) => setEditBankAcct(e.target.value)}
+                className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {lang === 'hi' ? 'बैंक स्थिति' : 'Bank Status'}
+              </label>
+              <select
+                value={editBankStatus}
+                onChange={(e) => setEditBankStatus(e.target.value as 'verified' | 'pending' | 'update_requested')}
+                className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
+              >
+                <option value="verified">Verified</option>
+                <option value="pending">Pending</option>
+                <option value="update_requested">Update Requested</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                {lang === 'hi' ? 'आपातकालीन संपर्क' : 'Emergency Contact'}
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <input
+                  type="text"
+                  value={editEmergencyName}
+                  onChange={(e) => setEditEmergencyName(e.target.value)}
+                  placeholder="Name"
+                  className="w-full h-10 rounded-xl border border-slate-300 bg-white px-2 text-xs"
+                />
+                <input
+                  type="text"
+                  value={editEmergencyPhone}
+                  onChange={(e) => setEditEmergencyPhone(e.target.value)}
+                  placeholder="Phone"
+                  className="w-full h-10 rounded-xl border border-slate-300 bg-white px-2 text-xs font-mono"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Persistent Payroll Structure (Set Once — Reused Every Month!) */}
+          <div className="border-t border-amber-300/70 pt-3.5 space-y-3">
+            <p className="text-xs font-bold text-slate-900">
+              {lang === 'hi'
+                ? 'वेतन संरचना (एक बार सेट करें — हर महीने ऑटो लागू होगी)'
+                : 'Salary Structure (Set Once — Reused Automatically Every Month)'}
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {lang === 'hi' ? 'पेमेंट मोड' : 'Pay Mode'}
+                </label>
+                <select
+                  value={editPayMode}
+                  onChange={(e) => setEditPayMode(e.target.value as PayMode)}
+                  className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
+                >
+                  <option value="daily_wage">{lang === 'hi' ? 'प्रति दिन (Daily Wage)' : 'Per Day (Daily Wage)'}</option>
+                  <option value="monthly_fixed">{lang === 'hi' ? 'मासिक फिक्स (₹15k / ₹20k)' : 'Monthly Fixed (e.g. ₹20k)'}</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {lang === 'hi' ? 'फिक्स मासिक वेतन (₹)' : 'Fixed Monthly Salary (₹)'}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editFixedSalary}
+                  onChange={(e) => setEditFixedSalary(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">HRA (₹/month)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editHra}
+                  onChange={(e) => setEditHra(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Mobile Allow. (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editMobileAllow}
+                  onChange={(e) => setEditMobileAllow(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Perf. Pay (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editPerfPay}
+                  onChange={(e) => setEditPerfPay(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Incentive (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={editIncentive}
+                  onChange={(e) => setEditIncentive(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm font-mono"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Tax Regime</label>
+                <select
+                  value={editTaxRegime}
+                  onChange={(e) => setEditTaxRegime(e.target.value as 'New Tax Regime' | 'Old Tax Regime')}
+                  className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold"
+                >
+                  <option value="New Tax Regime">New Tax Regime</option>
+                  <option value="Old Tax Regime">Old Tax Regime</option>
+                </select>
+              </div>
+            </div>
           </div>
           <div className="flex gap-2">
             <button
@@ -642,7 +944,7 @@ export function AdminCrewView({
               disabled={busy}
               className="min-h-[40px] px-5 rounded-xl bg-[#0F1B2D] text-white text-xs font-semibold cursor-pointer"
             >
-              {busy ? '...' : lang === 'hi' ? 'अपडेट सेव करें' : 'Save & Sync Live'}
+              {busy ? '...' : lang === 'hi' ? 'अपडेट सेव करें (लाइव)' : 'Save & Sync Live'}
             </button>
             <button
               type="button"

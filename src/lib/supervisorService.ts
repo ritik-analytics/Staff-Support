@@ -378,11 +378,14 @@ export async function processWorkerRequest(input: {
         ? cleanStr(otpCode || request.otpCode || String(Math.floor(1000 + Math.random() * 9000)), 6)
         : request.otpCode;
 
+    const isOtpConfirmed = nextStatus === 'confirmed' && request.requestType === 'safety_ppe';
+
     batch.update(reqRef, {
       status: nextStatus,
       adminNote: cleanStr(adminNote, 300),
       expectedDate: cleanStr(expectedDate || request.targetDate || '', 32),
       otpCode: resolvedOtp,
+      ...(isOtpConfirmed ? { otpConfirmed: true } : {}),
       siteId: worker?.siteId || request.siteId || 'site_sector18_plant',
       updatedAt: serverTimestamp(),
     });
@@ -425,24 +428,32 @@ export async function processWorkerRequest(input: {
     const isOtpReady = nextStatus === 'ready' && request.requestType === 'safety_ppe';
     const titleEn = isOtpReady
       ? `${request.title} Ready (OTP ${resolvedOtp})`
-      : `${request.title} · ${nextStatus.toUpperCase()}`;
+      : isOtpConfirmed
+        ? `${request.title} Handover Verified`
+        : `${request.title} · ${nextStatus.toUpperCase()}`;
     const titleHi = isOtpReady
       ? `${request.title} तैयार है (OTP ${resolvedOtp})`
-      : `${request.title} · ${
-          nextStatus === 'approved'
-            ? 'स्वीकृत'
-            : nextStatus === 'rejected'
-              ? 'अस्वीकृत'
-              : nextStatus === 'resolved'
-                ? 'हल हुआ'
-                : nextStatus
-        }`;
+      : isOtpConfirmed
+        ? `${request.title} हैंडओवर सत्यापित`
+        : `${request.title} · ${
+            nextStatus === 'approved'
+              ? 'स्वीकृत'
+              : nextStatus === 'rejected'
+                ? 'अस्वीकृत'
+                : nextStatus === 'resolved'
+                  ? 'हल हुआ'
+                  : nextStatus
+          }`;
     const messageEn = isOtpReady
-      ? `Collect your gear and confirm in app with OTP ${resolvedOtp}. ${adminNote}`.trim()
-      : adminNote || `Supervisor updated status to ${nextStatus}.`;
+      ? `Collect your PPE gear and tell OTP ${resolvedOtp} to your Supervisor to confirm handover. ${adminNote}`.trim()
+      : isOtpConfirmed
+        ? `Supervisor verified your OTP and confirmed PPE handover. ${adminNote}`.trim()
+        : adminNote || `Supervisor updated status to ${nextStatus}.`;
     const messageHi = isOtpReady
-      ? `स्टोर से सामान लें और ऐप में OTP ${resolvedOtp} से पुष्टि करें। ${adminNote}`.trim()
-      : adminNote || `सुपरवाइजर ने आपके आवेदन की स्थिति अपडेट की है।`;
+      ? `PPE सामान लेने के बाद सुपरवाइजर को OTP ${resolvedOtp} बताएं ताकि वह पुष्टि कर सके। ${adminNote}`.trim()
+      : isOtpConfirmed
+        ? `सुपरवाइजर ने आपका OTP सत्यापित कर PPE हैंडओवर की पुष्टि कर दी है। ${adminNote}`.trim()
+        : adminNote || `सुपरवाइजर ने आपके आवेदन की स्थिति अपडेट की है।`;
 
     batch.set(notifRef, {
       ownerId: request.ownerId,
@@ -624,6 +635,13 @@ export async function publishSalarySlip(input: {
     Math.round(grossSalary - input.advanceDeduction - input.otherDeductions)
   );
 
+  const cleanUtr = (input.paymentReference || '').trim();
+  const hasValidUtr =
+    cleanUtr.length >= 4 &&
+    !['CYCLE', 'PENDING', 'PENDING-CYCLE', 'UTR-PAID'].includes(cleanUtr.toUpperCase());
+  const effectiveStatus: 'pending' | 'paid' = hasValidUtr ? 'paid' : 'pending';
+  const storedRef = hasValidUtr ? cleanUtr : 'PENDING-CYCLE';
+
   try {
     const existing = await getDoc(slipRef);
     const batch = writeBatch(db);
@@ -642,9 +660,9 @@ export async function publishSalarySlip(input: {
       advanceDeduction: Math.max(0, Math.min(200000, Math.round(input.advanceDeduction))),
       otherDeductions: Math.max(0, Math.min(100000, Math.round(input.otherDeductions))),
       netPayable,
-      paymentStatus: input.paymentStatus,
+      paymentStatus: effectiveStatus,
       paymentDate: cleanStr(input.paymentDate, 20),
-      paymentReference: cleanStr(input.paymentReference || 'CYCLE', 64),
+      paymentReference: cleanStr(storedRef, 64),
     };
 
     if (existing.exists()) {
@@ -658,13 +676,27 @@ export async function publishSalarySlip(input: {
     }
 
     const today = new Date().toISOString().slice(0, 10);
+    const maskedAcc = worker.bankAccountMasked || 'XXXX';
+    const titleEn = hasValidUtr
+      ? `Salary Credited (${input.monthLabel}): ₹${netPayable.toLocaleString('en-IN')}`
+      : `Salary Slip Ready (${input.monthLabel}): ₹${netPayable.toLocaleString('en-IN')}`;
+    const titleHi = hasValidUtr
+      ? `सैलरी क्रेडिट (${input.monthLabel}): ₹${netPayable.toLocaleString('en-IN')}`
+      : `सैलरी स्लिप तैयार (${input.monthLabel}): ₹${netPayable.toLocaleString('en-IN')}`;
+    const messageEn = hasValidUtr
+      ? `Your salary ₹${netPayable.toLocaleString('en-IN')} has been credited to account ${maskedAcc} (UTR: ${cleanUtr}).`
+      : `Your salary slip for ${input.monthLabel} is ready. Payment status: Pending UTR update.`;
+    const messageHi = hasValidUtr
+      ? `आपकी सैलरी ₹${netPayable.toLocaleString('en-IN')} आपके खाते ${maskedAcc} में क्रेडिट हो गई है (UTR: ${cleanUtr})।`
+      : `${input.monthLabel} की सैलरी स्लिप तैयार है। भुगतान स्थिति: UTR अपडेट लंबित।`;
+
     batch.set(doc(db, 'workers', worker.ownerId, 'notifications', makeSafeId('notif')), {
       ownerId: worker.ownerId,
       category: 'salary',
-      titleEn: `Salary Slip (${input.monthLabel}): ₹${netPayable.toLocaleString('en-IN')}`,
-      titleHi: `सैलरी स्लिप (${input.monthLabel}): ₹${netPayable.toLocaleString('en-IN')}`,
-      messageEn: `${input.presentDays} present, ${input.totalOtHours}h OT · Status: ${input.paymentStatus.toUpperCase()}.`,
-      messageHi: `${input.presentDays} दिन हाजिरी, ${input.totalOtHours} घंटे OT · स्थिति: ${input.paymentStatus === 'paid' ? 'भुगतान हो गया' : 'लंबित'}।`,
+      titleEn: cleanStr(titleEn, 120),
+      titleHi: cleanStr(titleHi, 160),
+      messageEn: cleanStr(messageEn, 300),
+      messageHi: cleanStr(messageHi, 400),
       isRead: false,
       dateLabel: today,
       createdAt: serverTimestamp(),

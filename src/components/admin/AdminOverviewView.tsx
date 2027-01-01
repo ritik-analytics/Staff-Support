@@ -13,7 +13,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import { downloadCsv } from '../../lib/adminService';
+import { downloadCsv, sendLiveBroadcastToWorkers } from '../../lib/adminService';
 import {
   loadBroadcastNotices,
   saveBroadcastNotices,
@@ -244,14 +244,46 @@ export function AdminOverviewView({
     setNoticeTitle('');
     setNoticeMsg('');
     setNoticePinned(false);
+
+    let pushedCount = 0;
+    if (noticeAudience === 'all' || noticeAudience === 'workers') {
+      const targetWorkers =
+        noticeSite === 'all' ? workers : workers.filter((w) => w.siteId === noticeSite);
+      const notifCategory: 'attendance' | 'general' | 'leave' | 'safety' | 'salary' =
+        item.category === 'payroll'
+          ? 'salary'
+          : item.category === 'safety'
+            ? 'safety'
+            : item.category === 'shift'
+              ? 'attendance'
+              : 'general';
+      pushedCount = await sendLiveBroadcastToWorkers(targetWorkers, {
+        siteId: item.siteId,
+        title: item.title,
+        message: item.message,
+        category: notifCategory,
+      });
+    }
+
+    const countText =
+      pushedCount > 0
+        ? lang === 'hi'
+          ? ` (${pushedCount} वर्कर को लाइव सूचना भेजी गई!)`
+          : ` (Delivered live to ${pushedCount} worker(s)!)`
+        : '';
+
     setNoticeFeedback(
       synced
         ? lang === 'hi'
-          ? 'सूचना सभी ऐप्स पर लाइव प्रकाशित हुई'
-          : 'Notice published live to cloud'
-        : lang === 'hi'
-          ? 'सूचना स्थानीय रूप से सेव हुई (cloud rules deploy के बाद सभी फोन पर दिखेगी)'
-          : 'Notice saved locally (cloud sync activates after Firestore rules deploy)'
+          ? `सूचना क्लाउड पर प्रकाशित हुई${countText}`
+          : `Notice published live to cloud${countText}`
+        : pushedCount > 0
+          ? lang === 'hi'
+            ? `सूचना सीधे ${pushedCount} वर्कर ऐप नोटिफिकेशन में भेज दी गई!`
+            : `Sent live directly to ${pushedCount} worker notification inbox(es)!`
+          : lang === 'hi'
+            ? 'सूचना स्थानीय रूप से सेव हुई (cloud rules deploy के बाद सभी फोन पर दिखेगी)'
+            : 'Notice saved locally (cloud sync activates after Firestore rules deploy)'
     );
   };
 

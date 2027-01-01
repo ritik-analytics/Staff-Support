@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Building2,
+  Camera,
   CheckCircle2,
   Copy,
   Eye,
@@ -25,7 +26,9 @@ import {
   type ExtendedEmployeeProfile,
   type FamilyMember,
 } from '../../lib/employeeProfileStore';
+import { compressImageToDataUrl } from '../../lib/evidenceStore';
 import { APP_TEXT } from '../../lib/i18n';
+import { loadLocalWorkerPhoto, saveLocalWorkerPhoto } from '../../lib/payrollConfigStore';
 import type { Lang, WorkerProfile, WorkerRequest } from '../../types';
 import { BottomSheet, formatINR, ImageWithFallback, InfoBanner, SectionHeader, StatusText } from '../ui/Primitives';
 
@@ -52,6 +55,29 @@ export function ProfileView({
   const [showSensitive, setShowSensitive] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
   const [savedToast, setSavedToast] = useState('');
+  const [localPhoto, setLocalPhoto] = useState(() => loadLocalWorkerPhoto(profile.ownerId));
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handlePhotoPick = async (file: File | null) => {
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageToDataUrl(file, 420);
+      saveLocalWorkerPhoto(profile.ownerId, dataUrl);
+      setLocalPhoto(dataUrl);
+      flashSaved(
+        lang === 'hi'
+          ? 'प्रोफ़ाइल फोटो अपडेट हो गई!'
+          : 'Profile photo updated!'
+      );
+    } catch {
+      flashSaved(
+        lang === 'hi'
+          ? 'फोटो सेव नहीं हो सकी। दूसरी फोटो चुनें।'
+          : 'Could not save photo. Try another image.'
+      );
+    }
+    if (photoInputRef.current) photoInputRef.current.value = '';
+  };
 
   // Locked HR edit request modal
   const [editField, setEditField] = useState<string | null>(null);
@@ -270,11 +296,28 @@ export function ProfileView({
       <div className="bg-[#0F1B2D] text-white rounded-3xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
-            <ImageWithFallback
-              src={profile.photoUrl}
-              alt={profile.fullName}
-              className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-amber-400/60 shrink-0"
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => void handlePhotoPick(e.target.files?.[0] || null)}
             />
+            <button
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              className="relative group shrink-0 cursor-pointer"
+              title={lang === 'hi' ? 'फोटो बदलें' : 'Change profile photo'}
+            >
+              <ImageWithFallback
+                src={localPhoto || profile.photoUrl}
+                alt={profile.fullName}
+                className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-amber-400/60 group-hover:border-amber-300 transition-colors"
+              />
+              <span className="absolute -bottom-1.5 -right-1.5 w-7 h-7 rounded-full bg-amber-500 text-[#0F1B2D] border-2 border-[#0F1B2D] flex items-center justify-center shadow">
+                <Camera className="w-3.5 h-3.5" />
+              </span>
+            </button>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-semibold text-amber-300 tabular-nums">
