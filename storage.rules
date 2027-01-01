@@ -1,50 +1,150 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    // Default deny everything — never allow public file URLs
+    // Default deny everything — never allow public or unauthenticated file URLs
     match /{allPaths=**} {
       allow read, write: if false;
     }
 
     function isSignedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && 'email' in request.auth.token
+        && request.auth.token.email is string;
     }
 
     function callerEmail() {
       return request.auth.token.email.lower();
     }
 
-    function isAdmin() {
+    function claimRole() {
+      return 'role' in request.auth.token ? request.auth.token.role : '';
+    }
+
+    function hasRoleDoc(allowedRoles) {
+      return firestore.exists(/databases/(default)/documents/roleAssignments/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/roleAssignments/$(request.auth.uid)).data.status == 'active'
+        && firestore.get(/databases/(default)/documents/roleAssignments/$(request.auth.uid)).data.role in allowedRoles;
+    }
+
+    function isSuperAdmin() {
       return isSignedIn() && (
         callerEmail() == 'rk9407910@gmail.com' ||
-        firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid))
+        claimRole() == 'super_admin' ||
+        firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid)) ||
+        hasRoleDoc(['super_admin'])
       );
     }
 
-    function isHr() {
-      return isSignedIn() &&
-        firestore.exists(/databases/(default)/documents/hrUsers/$(callerEmail())) &&
-        firestore.get(/databases/(default)/documents/hrUsers/$(callerEmail())).data.status == 'active';
+    function isHrAdmin() {
+      return isSignedIn() && (
+        claimRole() == 'hr_admin' ||
+        hasRoleDoc(['hr_admin']) ||
+        (
+          firestore.exists(/databases/(default)/documents/hrUsers/$(callerEmail())) &&
+          firestore.get(/databases/(default)/documents/hrUsers/$(callerEmail())).data.status == 'active'
+        )
+      );
     }
 
-    // Private evidence vault: selfies, bills, receipts, complaint media
-    match /evidence/{ownerId}/{folder}/{fileName} {
+    function isFinance() {
+      return isSignedIn() && (claimRole() == 'finance' || hasRoleDoc(['finance']));
+    }
+
+    function isSafetyOfficer() {
+      return isSignedIn() && (claimRole() == 'safety_officer' || hasRoleDoc(['safety_officer']));
+    }
+
+    function isValidDocumentUpload() {
+      return request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && (
+          request.resource.contentType == 'application/pdf' ||
+          request.resource.contentType.matches('image/(jpeg|jpg|png|webp)')
+        );
+    }
+
+    function isValidEvidenceUpload() {
+      return request.resource.size > 0
+        && request.resource.size <= 15 * 1024 * 1024
+        && (
+          request.resource.contentType == 'application/pdf' ||
+          request.resource.contentType.matches('image/(jpeg|jpg|png|webp)') ||
+          request.resource.contentType.matches('video/(mp4|webm|quicktime)') ||
+          request.resource.contentType.matches('audio/(mpeg|mp4|wav|webm|ogg)')
+        );
+    }
+
+    // 1. Worker private KYC documents (Aadhaar, PAN, medical, gate pass)
+    // Strictly restricted to owner, HR Admin, and Super Admin — NEVER Finance or Supervisors.
+    match /workerDocs/{ownerId}/{fileName} {
       allow read: if isSignedIn() && (
         request.auth.uid == ownerId ||
-        isAdmin() ||
-        isHr()
+        isHrAdmin() ||
+        isSuperAdmin()
+      );
+      allow create, update: if isSignedIn()
+        && (request.auth.uid == ownerId || isHrAdmin() || isSuperAdmin())
+        && fileName.matches('^[a-zA-Z0-9._\\-]{1,120}$')
+        && isValidDocumentUpload();
+      allow delete: if isSuperAdmin();
+    }
+
+    // 2. Payroll documents (salary slips, bank proofs, NEFT receipts)
+    // Restricted to owner, Finance, and Super Admin.
+    match /payrollDocs/{ownerId}/{fileName} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == ownerId ||
+        isFinance() ||
+        isSuperAdmin()
+      );
+      allow create, update: if isSignedIn()
+        && (isFinance() || isSuperAdmin())
+        && fileName.matches('^[a-zA-Z0-9._\\-]{1,120}$')
+        && isValidDocumentUpload();
+      allow delete: if isSuperAdmin();
+    }
+
+    // 3. PPE & safety inspection evidence
+    match /ppeEvidence/{ownerId}/{fileName} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == ownerId ||
+        isSafetyOfficer() ||
+        isHrAdmin() ||
+        isSuperAdmin()
+      );
+      allow create, update: if isSignedIn()
+        && (request.auth.uid == ownerId || isSafetyOfficer() || isSuperAdmin())
+        && fileName.matches('^[a-zA-Z0-9._\\-]{1,120}$')
+        && isValidEvidenceUpload();
+      allow delete: if isSuperAdmin();
+    }
+
+    // 4. Confidential complaint evidence vault
+    // Owner can upload own evidence; ONLY Super Admin & authorized HR Admin can read.
+    // Supervisors, Site Admins, and Finance are strictly DENIED.
+    match /confidentialEvidence/{ownerId}/{fileName} {
+      allow read: if isSignedIn() && (isSuperAdmin() || isHrAdmin());
+      allow create: if isSignedIn()
+        && request.auth.uid == ownerId
+        && fileName.matches('^[a-zA-Z0-9._\\-]{1,120}$')
+        && isValidEvidenceUpload();
+      allow update: if false;
+      allow delete: if isSuperAdmin();
+    }
+
+    // 5. Legacy evidence vault path (backward compatibility for existing APK uploads)
+    match /evidence/{ownerId}/{folder}/{fileName} {
+      allow read: if isSignedIn() && (
+        (folder == 'complaints' && (isSuperAdmin() || isHrAdmin())) ||
+        (folder != 'complaints' && (request.auth.uid == ownerId || isSuperAdmin() || isHrAdmin()))
       );
       allow write: if isSignedIn()
         && request.auth.uid == ownerId
         && folder in ['selfies', 'bills', 'complaints']
-        && request.resource.size <= 15 * 1024 * 1024
-        && (
-          request.resource.contentType.matches('image/.*') ||
-          request.resource.contentType.matches('video/.*') ||
-          request.resource.contentType.matches('audio/.*') ||
-          request.resource.contentType == 'application/pdf'
-        );
-      allow delete: if isAdmin();
+        && fileName.matches('^[a-zA-Z0-9._\\-]{1,120}$')
+        && isValidEvidenceUpload();
+      allow delete: if isSuperAdmin();
     }
   }
 }
