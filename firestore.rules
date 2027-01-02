@@ -802,5 +802,133 @@ service cloud.firestore {
         );
       allow delete: if isValidId(slotId) && isAdmin();
     }
+
+    // =========================================================================
+    // Enterprise v3.1 Server-Enforced 7-Role RBAC (P0-1, P0-3, P0-4)
+    // Authoritative roles come from Auth custom claims OR protected /roleAssignments/{uid}.
+    // Users can NEVER grant themselves roles or modify their own assignedSiteId.
+    // =========================================================================
+    function tokenRole() {
+      return isVerified() && 'role' in request.auth.token ? request.auth.token.role : '';
+    }
+
+    function hasActiveRole(allowedRoles) {
+      return isVerified()
+        && exists(/databases/$(database)/documents/roleAssignments/$(request.auth.uid))
+        && get(/databases/$(database)/documents/roleAssignments/$(request.auth.uid)).data.status == 'active'
+        && get(/databases/$(database)/documents/roleAssignments/$(request.auth.uid)).data.role in allowedRoles;
+    }
+
+    function isSuperAdminRole() {
+      return isAdmin() || tokenRole() == 'super_admin' || hasActiveRole(['super_admin']);
+    }
+
+    function isHr() {
+      return isVerified() && (
+        tokenRole() == 'hr_admin' ||
+        hasActiveRole(['hr_admin']) ||
+        (
+          exists(/databases/$(database)/documents/hrUsers/$(callerEmail())) &&
+          get(/databases/$(database)/documents/hrUsers/$(callerEmail())).data.status == 'active'
+        )
+      );
+    }
+
+    function isFinance() {
+      return isVerified() && (tokenRole() == 'finance' || hasActiveRole(['finance']));
+    }
+
+    function isSafetyOfficer() {
+      return isVerified() && (tokenRole() == 'safety_officer' || hasActiveRole(['safety_officer']));
+    }
+
+    function isSiteAdminFor(siteId) {
+      return isVerified() && (
+        (tokenRole() == 'site_admin' && 'assignedSiteId' in request.auth.token && request.auth.token.assignedSiteId == siteId) ||
+        (
+          exists(/databases/$(database)/documents/roleAssignments/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/roleAssignments/$(request.auth.uid)).data.status == 'active' &&
+          get(/databases/$(database)/documents/roleAssignments/$(request.auth.uid)).data.role == 'site_admin' &&
+          get(/databases/$(database)/documents/roleAssignments/$(request.auth.uid)).data.assignedSiteId == siteId
+        )
+      );
+    }
+
+    // Protected authoritative role assignments (managed strictly by Super Admin or Cloud Functions)
+    match /roleAssignments/{uid} {
+      allow get: if isValidId(uid) && (isSuperAdminRole() || (isVerified() && request.auth.uid == uid));
+      allow list: if isSuperAdminRole() || isHr();
+      // Only Super Admin may write; users cannot self-promote or change their own assignedSiteId
+      allow create, update: if isValidId(uid)
+        && isSuperAdminRole()
+        && uid != request.auth.uid
+        && incoming().keys().hasAll(['uid', 'email', 'role', 'assignedSiteId', 'status', 'updatedAt'])
+        && incoming().keys().hasOnly(['uid', 'email', 'role', 'assignedSiteId', 'status', 'updatedAt', 'updatedBy'])
+        && incoming().uid == uid
+        && incoming().role in ['super_admin', 'hr_admin', 'finance', 'safety_officer', 'site_admin', 'supervisor', 'worker']
+        && incoming().status in ['active', 'revoked'];
+      allow delete: if isValidId(uid) && isSuperAdminRole();
+    }
+
+    match /hrUsers/{hrEmail} {
+      allow get: if isValidEmailId(hrEmail) && (isSuperAdminRole() || (isVerified() && callerEmail() == hrEmail));
+      allow list: if isSuperAdminRole();
+      allow create, update, delete: if isValidEmailId(hrEmail) && isSuperAdminRole();
+    }
+
+    // Extended private employee profiles — strict field-group separation (PDF §6):
+    // - kyc: Owner, HR Admin, Super Admin ONLY (Finance & Supervisors DENIED)
+    // - payroll: Owner, Finance, HR Admin, Super Admin
+    // - photo: Owner, HR Admin, Super Admin, assigned Site Admin
+    match /workers/{workerId}/privateProfile/{docId} {
+      allow get: if isValidId(workerId) && (
+        (docId == 'kyc' && (isOwner(workerId) || isHr() || isSuperAdminRole())) ||
+        (docId == 'payroll' && (isOwner(workerId) || isFinance() || isHr() || isSuperAdminRole())) ||
+        (docId == 'photo' && (isOwner(workerId) || isHr() || isSuperAdminRole() || isSiteAdminFor(workerSiteId(workerId)))) ||
+        (!(docId in ['kyc', 'payroll', 'photo']) && (isOwner(workerId) || isSuperAdminRole()))
+      );
+      allow list: if isValidId(workerId) && (isOwner(workerId) || isHr() || isSuperAdminRole());
+      allow create, update: if isValidId(workerId) && (
+        (docId == 'kyc' && (isOwner(workerId) || isHr() || isSuperAdminRole())) ||
+        (docId == 'payroll' && (isFinance() || isSuperAdminRole())) ||
+        (docId == 'photo' && (isOwner(workerId) || isHr() || isSuperAdminRole()))
+      );
+      allow delete: if isValidId(workerId) && isSuperAdminRole();
+    }
+
+    // Centralized configuration (rbac & health restricted to privileged reviewers; writes Super Admin only)
+    match /systemConfig/{configId} {
+      allow get: if isValidId(configId) && (
+        (configId in ['rbac', 'health'] && (isSuperAdminRole() || isHr() || isFinance() || isSafetyOfficer())) ||
+        (!(configId in ['rbac', 'health']) && isVerified())
+      );
+      allow list: if isSuperAdminRole() || isHr();
+      allow create, update, delete: if isValidId(configId) && isSuperAdminRole();
+    }
+
+    // Site GPS Geofence coordinates & radius (authenticated read, Super Admin / Site Admin write)
+    match /siteGeofences/{siteId} {
+      allow get, list: if isVerified();
+      allow create, update, delete: if isValidId(siteId) && isSuperAdminRole();
+    }
+
+    // Idempotent backend escalation event records (server-write only, read by authorized reviewers)
+    match /escalationEvents/{eventId} {
+      allow get, list: if isSuperAdminRole() || isHr() || isSafetyOfficer();
+      allow create, update, delete: if false;
+    }
+
+    // Trusted immutable audit trail (P0-3):
+    // Clients CANNOT forge, modify, or delete audit entries. Written exclusively by Cloud Functions Admin SDK.
+    match /auditLogs/{logId} {
+      allow get, list: if isSuperAdminRole() || isHr();
+      allow create, update, delete: if false;
+    }
+
+    // FCM push notification device tokens (owner writes own token; no cross-user listing)
+    match /fcmTokens/{uid} {
+      allow get, create, update, delete: if isValidId(uid) && isOwner(uid);
+      allow list: if false;
+    }
   }
 }

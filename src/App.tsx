@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -19,13 +19,13 @@ import {
   ChevronRight,
   Clock,
   CreditCard,
-  Globe,
   HardHat,
   HelpCircle,
   Home,
   LayoutGrid,
   LogOut,
   Menu,
+  MessageCircle,
   MessageSquareWarning,
   ShieldAlert,
   User as UserIcon,
@@ -33,7 +33,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { auth, googleProvider } from './lib/firebase';
+import { auth, formatFriendlyError, googleProvider } from './lib/firebase';
 import {
   cancelPendingRequest,
   confirmSafetyOtp,
@@ -41,6 +41,8 @@ import {
   createGeneralComplaint,
   createWorkerRequest,
   ensureWorkerProfile,
+  OnboardingGateError,
+  escalateGeneralComplaint,
   escalateWorkerRequest,
   markNotificationRead,
   seedStarterSiteData,
@@ -49,6 +51,7 @@ import {
 } from './lib/dataService';
 import { isAdminEmail } from './lib/supervisorService';
 import { APP_TEXT, getModuleLabel } from './lib/i18n';
+import { NetworkStatusBar } from './components/ui/NetworkStatusBar';
 import type {
   AppFlavor,
   AttendanceRecord,
@@ -67,7 +70,9 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen, VerifyEmailScreen } from './components/LoginScreen';
 import { AdminShell } from './components/admin/AdminShell';
 import { SupervisorShell } from './components/supervisor/SupervisorShell';
-import { ToastNotice } from './components/ui/Primitives';
+import { LanguageSwitcher, ToastNotice } from './components/ui/Primitives';
+import { ThemeToggle } from './components/ui/ThemeToggle';
+import { SiteChatView } from './components/views/SiteChatView';
 import { HomeView } from './components/views/HomeView';
 import { ProfileView } from './components/views/ProfileView';
 import { AttendanceView } from './components/views/AttendanceView';
@@ -86,7 +91,11 @@ import {
 } from './components/views/MoreModulesViews';
 
 const APP_FLAVOR: AppFlavor =
-  import.meta.env.VITE_APP_FLAVOR === 'supervisor' ? 'supervisor' : 'labour';
+  import.meta.env.VITE_APP_FLAVOR === 'admin'
+    ? 'admin'
+    : import.meta.env.VITE_APP_FLAVOR === 'supervisor'
+      ? 'supervisor'
+      : 'labour';
 
 const NAV_GROUPS: Array<{
   titleEn: string;
@@ -128,6 +137,7 @@ const NAV_GROUPS: Array<{
     items: [
       { id: 'site', icon: LayoutGrid },
       { id: 'notifications', icon: Bell },
+      { id: 'site_chat', icon: MessageCircle },
       { id: 'documents', icon: CreditCard },
       { id: 'help', icon: HelpCircle },
     ],
@@ -139,6 +149,7 @@ function WorkforceAppInner() {
   const [user, setUser] = useState<User | null>(null);
   const [portalMode, setPortalMode] = useState<PortalMode>(APP_FLAVOR);
   const [profile, setProfile] = useState<WorkerProfile | null>(null);
+  const [onboardingGate, setOnboardingGate] = useState<OnboardingGateError | null>(null);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [salarySlips, setSalarySlips] = useState<SalarySlip[]>([]);
   const [requests, setRequests] = useState<WorkerRequest[]>([]);
@@ -149,9 +160,28 @@ function WorkforceAppInner() {
   const [loadingData, setLoadingData] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [activeModule, setActiveModule] = useState<ModuleId>('home');
-  const [lang, setLang] = useState<Lang>('hi');
+  const [lang, setLang] = useState<Lang>(() => {
+    try {
+      const saved = window.localStorage.getItem('svr_preferred_lang');
+      return saved === 'en' || saved === 'hi' ? saved : 'hi';
+    } catch {
+      return 'hi';
+    }
+  });
+  const langLockedByUserRef = useRef<boolean>((() => {
+    try {
+      const saved = window.localStorage.getItem('svr_preferred_lang');
+      return saved === 'en' || saved === 'hi';
+    } catch {
+      return false;
+    }
+  })());
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [notice, setNotice] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   useEffect(() => {
     if (APP_FLAVOR === 'supervisor' || portalMode === 'supervisor') {
@@ -174,8 +204,18 @@ function WorkforceAppInner() {
     setLoadingData(true);
     try {
       const p = await ensureWorkerProfile(activeUser);
+      setOnboardingGate(null);
       setProfile(p);
-      setLang(p.preferredLang || 'hi');
+      if (!langLockedByUserRef.current && (p.preferredLang === 'en' || p.preferredLang === 'hi')) {
+        setLang(p.preferredLang);
+      }
+    } catch (e) {
+      if (e instanceof OnboardingGateError) {
+        setProfile(null);
+        setOnboardingGate(e);
+      } else {
+        throw e;
+      }
     } finally {
       setLoadingData(false);
       setAuthReady(true);
@@ -187,6 +227,7 @@ function WorkforceAppInner() {
       setUser(nextUser);
       if (!nextUser) {
         setProfile(null);
+        setOnboardingGate(null);
         setAttendance([]);
         setSalarySlips([]);
         setRequests([]);
@@ -200,6 +241,12 @@ function WorkforceAppInner() {
       }
       if (!nextUser.emailVerified) {
         setProfile(null);
+        setLoadingData(false);
+        setAuthReady(true);
+        return;
+      }
+      if (APP_FLAVOR === 'admin') {
+        setPortalMode('admin');
         setLoadingData(false);
         setAuthReady(true);
         return;
@@ -224,18 +271,17 @@ function WorkforceAppInner() {
 
   useEffect(() => {
     if (
-      APP_FLAVOR === 'labour' &&
       portalMode === 'labour' &&
       user?.emailVerified &&
       !profile &&
+      !onboardingGate &&
       !loadingData
     ) {
       void bootstrapWorkerProfile(user);
     }
-  }, [portalMode, user, profile, loadingData, bootstrapWorkerProfile]);
+  }, [portalMode, user, profile, onboardingGate, loadingData, bootstrapWorkerProfile]);
 
   const activeWorkerUid =
-    APP_FLAVOR === 'labour' &&
     portalMode === 'labour' &&
     user?.emailVerified &&
     profile?.ownerId
@@ -248,7 +294,10 @@ function WorkforceAppInner() {
     return subscribeWorkerWorkspace(activeWorkerUid, activeWorkerTeamId, {
       onProfile: (nextProfile) => {
         setProfile(nextProfile);
-        if (nextProfile.preferredLang) {
+        if (
+          !langLockedByUserRef.current &&
+          (nextProfile.preferredLang === 'en' || nextProfile.preferredLang === 'hi')
+        ) {
           setLang(nextProfile.preferredLang);
         }
       },
@@ -262,13 +311,26 @@ function WorkforceAppInner() {
     });
   }, [activeWorkerUid, activeWorkerTeamId]);
 
-  const handleToggleLang = async () => {
-    const next: Lang = lang === 'hi' ? 'en' : 'hi';
+  const handleSelectLang = async (next: Lang) => {
+    langLockedByUserRef.current = true;
     setLang(next);
-    if (user && profile && portalMode === 'labour') {
-      await updatePreferredLang(user.uid, next);
-      setProfile({ ...profile, preferredLang: next });
+    try {
+      window.localStorage.setItem('svr_preferred_lang', next);
+    } catch {
+      // Ignore storage quota errors
     }
+    if (user && profile && portalMode === 'labour') {
+      setProfile((prev) => (prev ? { ...prev, preferredLang: next } : prev));
+      try {
+        await updatePreferredLang(user.uid, next);
+      } catch (err) {
+        console.warn('Could not sync preferredLang to Firestore (local preference preserved):', err);
+      }
+    }
+  };
+
+  const handleToggleLang = () => {
+    void handleSelectLang(lang === 'hi' ? 'en' : 'hi');
   };
 
   const handleGoogleSignIn = async () => {
@@ -300,7 +362,10 @@ function WorkforceAppInner() {
     if (refreshed && refreshed.emailVerified) {
       await refreshed.getIdToken(true);
       setUser(refreshed);
-      if (APP_FLAVOR === 'supervisor') {
+      if (APP_FLAVOR === 'admin') {
+        setPortalMode('admin');
+        setAuthReady(true);
+      } else if (APP_FLAVOR === 'supervisor') {
         setPortalMode('supervisor');
         setAuthReady(true);
       } else if (isAdminEmail(refreshed.email)) {
@@ -334,7 +399,7 @@ function WorkforceAppInner() {
       setProfile({ ...profile, sampleSeeded: true });
       showNotice(APP_TEXT[lang].sampleLoaded, 'success');
     } catch (e) {
-      showNotice(`${APP_TEXT[lang].errorPrefix} ${e instanceof Error ? e.message : 'Error'}`, 'error');
+      showNotice(`${APP_TEXT[lang].errorPrefix} ${formatFriendlyError(e, lang)}`, 'error');
     } finally {
       setSeeding(false);
     }
@@ -364,6 +429,7 @@ function WorkforceAppInner() {
         lang={lang}
         flavor={APP_FLAVOR}
         onToggleLang={handleToggleLang}
+        onSelectLang={handleSelectLang}
         onGoogleSignIn={handleGoogleSignIn}
         onEmailSignIn={handleEmailSignIn}
         onEmailSignUp={handleEmailSignUp}
@@ -379,6 +445,7 @@ function WorkforceAppInner() {
         flavor={APP_FLAVOR}
         email={user.email || ''}
         onToggleLang={handleToggleLang}
+        onSelectLang={handleSelectLang}
         onCheckVerified={handleCheckVerified}
         onResend={handleResendVerification}
         onLogout={handleLogout}
@@ -386,12 +453,13 @@ function WorkforceAppInner() {
     );
   }
 
-  if (APP_FLAVOR === 'labour' && isAdmin && portalMode === 'admin') {
+  if ((APP_FLAVOR === 'admin' || isAdmin) && portalMode === 'admin') {
     return (
       <AdminShell
         user={user}
         lang={lang}
         onToggleLang={handleToggleLang}
+        onSelectLang={handleSelectLang}
         onLogout={handleLogout}
         onSwitchToSupervisorView={() => setPortalMode('supervisor')}
         onSwitchToWorkerView={() => setPortalMode('labour')}
@@ -405,14 +473,86 @@ function WorkforceAppInner() {
         user={user}
         lang={lang}
         onToggleLang={handleToggleLang}
+        onSelectLang={handleSelectLang}
         onLogout={handleLogout}
         onSwitchToAdminView={
-          APP_FLAVOR === 'labour' && isAdmin ? () => setPortalMode('admin') : undefined
+          isAdmin ? () => setPortalMode('admin') : undefined
         }
         onSwitchToWorkerView={
-          APP_FLAVOR === 'labour' ? () => setPortalMode('labour') : undefined
+          APP_FLAVOR !== 'supervisor' ? () => setPortalMode('labour') : undefined
         }
       />
+    );
+  }
+
+  if (!loadingData && onboardingGate) {
+    const isRejected = onboardingGate.status === 'rejected';
+    const entry = onboardingGate.entry;
+    return (
+      <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center p-5">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 space-y-4 text-center shadow-sm">
+          <div
+            className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center ${
+              isRejected ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'
+            }`}
+          >
+            {isRejected ? <ShieldAlert className="w-6 h-6" /> : <Clock className="w-6 h-6" />}
+          </div>
+          <div>
+            <h1 className="text-lg font-bold text-slate-900">
+              {isRejected
+                ? lang === 'hi'
+                  ? 'प्रोफ़ाइल स्वीकृत नहीं हुआ'
+                  : 'Profile Not Approved'
+                : lang === 'hi'
+                  ? 'एडमिन स्वीकृति प्रतीक्षित है'
+                  : 'Pending Admin Approval'}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-600 mt-1.5 leading-relaxed">
+              {isRejected
+                ? lang === 'hi'
+                  ? 'आपके सुपरवाइजर द्वारा भेजा गया प्रोफ़ाइल अभी एडमिन द्वारा अस्वीकृत किया गया है। कृपया अपने सुपरवाइजर या एडमिन से संपर्क करें।'
+                  : 'Your new worker profile submitted by the site supervisor was rejected by Admin. Please contact your supervisor or Admin.'
+                : lang === 'hi'
+                  ? 'सुपरवाइजर ने आपका प्रोफ़ाइल बना दिया है। जैसे ही एडमिन इसे स्वीकृत (Approve) करेंगे, आपका SVR Labour ऐप चालू हो जाएगा।'
+                  : 'Your site supervisor has submitted your profile. Your SVR Labour account will activate as soon as Admin approves it.'}
+            </p>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-left text-xs space-y-1">
+            <p><span className="text-slate-500">{lang === 'hi' ? 'नाम:' : 'Name:'}</span> <strong>{entry.fullName}</strong></p>
+            <p><span className="text-slate-500">{lang === 'hi' ? 'आईडी:' : 'Code:'}</span> <strong className="font-mono">{entry.employeeCode}</strong></p>
+            <p><span className="text-slate-500">{lang === 'hi' ? 'साइट:' : 'Site:'}</span> <strong>{entry.siteName}</strong></p>
+            <p><span className="text-slate-500">{lang === 'hi' ? 'पद:' : 'Role:'}</span> <strong>{entry.designation}</strong></p>
+            <p><span className="text-slate-500">{lang === 'hi' ? 'सुपरवाइजर:' : 'Supervisor:'}</span> <strong>{entry.supervisorName}</strong></p>
+            {isRejected && onboardingGate.reason ? (
+              <p className="text-red-700 font-semibold pt-1">
+                {lang === 'hi' ? 'कारण:' : 'Reason:'} {onboardingGate.reason}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <button
+              type="button"
+              onClick={() => user && void bootstrapWorkerProfile(user)}
+              className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#0F1B2D] hover:bg-[#1B2D47] text-white text-sm font-semibold cursor-pointer"
+            >
+              {lang === 'hi' ? 'स्थिति दोबारा जांचें' : 'Check Approval Status'}
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="min-h-[44px] px-4 rounded-xl border border-slate-300 text-slate-800 text-sm font-medium cursor-pointer"
+            >
+              {t.logout}
+            </button>
+          </div>
+          <div className="pt-1 flex justify-center">
+            <LanguageSwitcher lang={lang} onSelectLang={handleSelectLang} />
+          </div>
+        </div>
+      </div>
     );
   }
 
@@ -430,7 +570,7 @@ function WorkforceAppInner() {
       showNotice(successMsg || t.requestSent, 'success');
     } catch (e) {
       showNotice(
-        `${t.errorPrefix} ${e instanceof Error ? e.message.slice(0, 120) : 'Error'}`,
+        `${t.errorPrefix} ${formatFriendlyError(e, lang)}`,
         'error'
       );
       throw e;
@@ -458,6 +598,7 @@ function WorkforceAppInner() {
           <ProfileView
             lang={lang}
             profile={profile}
+            userEmail={user.email || ''}
             requests={requests}
             onSubmitEditRequest={(field, reason) =>
               runAction(() =>
@@ -480,9 +621,10 @@ function WorkforceAppInner() {
         return (
           <AttendanceView
             lang={lang}
+            profile={profile}
             attendance={attendance}
             requests={requests}
-            onSubmitCorrection={(date, reason) =>
+            onSubmitCorrection={(date, reason, attachmentName) =>
               runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
@@ -494,8 +636,30 @@ function WorkforceAppInner() {
                   category: 'attendance_correction',
                   targetDate: date,
                   reason,
+                  attachmentName: attachmentName || '',
                   slaHours: 24,
                 })
+              )
+            }
+            onSubmitSelfPunch={({ action, date, timeLabel, gps, attachmentName }) =>
+              runAction(
+                () =>
+                  createWorkerRequest({
+                    ownerId: user.uid,
+                    siteId: profile.siteId,
+                    workerName: profile.fullName,
+                    teamId: profile.teamId,
+                    requestType: 'attendance_correction',
+                    title: `${action === 'punch_in' ? 'GPS Selfie Punch-In' : 'GPS Selfie Punch-Out'} (${timeLabel})`,
+                    category: action === 'punch_in' ? 'self_punch_in' : 'self_punch_out',
+                    targetDate: date,
+                    reason: `${action === 'punch_in' ? 'PUNCH-IN' : 'PUNCH-OUT'} @ ${timeLabel} | Site: ${profile.siteName} | GPS: ${gps.latitude}, ${gps.longitude} (±${gps.accuracyMeters}m)`,
+                    attachmentName,
+                    slaHours: 4,
+                  }),
+                lang === 'hi'
+                  ? 'GPS + सेल्फी पंच सुपरवाइजर वेरिफिकेशन हेतु भेजा गया!'
+                  : 'GPS + Selfie punch submitted for supervisor verification!'
               )
             }
           />
@@ -531,7 +695,7 @@ function WorkforceAppInner() {
             mode="advance"
             lang={lang}
             requests={requests}
-            onCreateAdvance={(amount, reason) =>
+            onCreateAdvance={(amount, reason, attachmentName) =>
               runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
@@ -543,7 +707,8 @@ function WorkforceAppInner() {
                   category: 'advance',
                   amount,
                   reason,
-                  slaHours: 48,
+                  attachmentName: attachmentName || '',
+                  slaHours: 4,
                 })
               )
             }
@@ -569,7 +734,7 @@ function WorkforceAppInner() {
             lang={lang}
             requests={requests}
             onCreateAdvance={async () => {}}
-            onCreateUrgent={(amount, category, reason) =>
+            onCreateUrgent={(amount, category, reason, attachmentName) =>
               runAction(() =>
                 createWorkerRequest({
                   ownerId: user.uid,
@@ -581,6 +746,7 @@ function WorkforceAppInner() {
                   category,
                   amount,
                   reason,
+                  attachmentName: attachmentName || '',
                   isEmergency: true,
                   slaHours: 1,
                 })
@@ -700,6 +866,12 @@ function WorkforceAppInner() {
                   : 'Confidential complaint routed directly to Authorized Officer.'
               )
             }
+            onEscalateGeneral={(complaintId) =>
+              runAction(
+                () => escalateGeneralComplaint(user.uid, complaintId),
+                lang === 'hi' ? 'शिकायत एडमिन को एस्केलेट की गई।' : 'Complaint escalated to Admin.'
+              )
+            }
           />
         );
       case 'medical':
@@ -776,6 +948,7 @@ function WorkforceAppInner() {
         return (
           <NotificationsView
             lang={lang}
+            uid={user.uid}
             notifications={notifications}
             onMarkRead={(id) =>
               runAction(
@@ -783,6 +956,16 @@ function WorkforceAppInner() {
                 lang === 'hi' ? 'पठित चिह्नित।' : 'Marked as read.'
               )
             }
+          />
+        );
+      case 'site_chat':
+        return (
+          <SiteChatView
+            lang={lang}
+            siteId={profile.siteId}
+            siteName={profile.siteName}
+            senderName={profile.fullName}
+            senderRole="worker"
           />
         );
       case 'documents':
@@ -812,6 +995,7 @@ function WorkforceAppInner() {
           <HelpSupportView
             lang={lang}
             onToggleLang={handleToggleLang}
+            onSelectLang={handleSelectLang}
             onSubmitTechIssue={(reason) =>
               runAction(() =>
                 createWorkerRequest({
@@ -902,14 +1086,12 @@ function WorkforceAppInner() {
             <span>{lang === 'hi' ? 'एडमिन कमांड सेंटर' : 'Admin Command Center'}</span>
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={handleToggleLang}
-          className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-        >
-          <Globe className="w-4 h-4 text-slate-500" />
-          <span>{lang === 'hi' ? 'English' : 'हिन्दी'}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <div className="flex-1 min-w-0">
+            <LanguageSwitcher lang={lang} onSelectLang={handleSelectLang} fullWidth />
+          </div>
+          <ThemeToggle compact />
+        </div>
         <button
           type="button"
           onClick={handleLogout}
@@ -966,15 +1148,14 @@ function WorkforceAppInner() {
             <span className="text-base font-semibold text-[#0F1B2D] truncate">
               {activeModule === 'home' ? t.brand : getModuleLabel(activeModule, lang)}
             </span>
-            <button
-              type="button"
-              onClick={handleToggleLang}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0"
-            >
-              {t.langLabel}
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <ThemeToggle compact />
+              <LanguageSwitcher lang={lang} onSelectLang={handleSelectLang} />
+            </div>
           </div>
         </header>
+
+        <NetworkStatusBar lang={lang} />
 
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10">
           {renderModule()}

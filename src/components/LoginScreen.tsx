@@ -15,12 +15,13 @@ import {
 import { SITE_HERO_BANNER_URL } from '../lib/firebase';
 import { APP_TEXT } from '../lib/i18n';
 import type { AppFlavor, Lang } from '../types';
-import { ImageWithFallback } from './ui/Primitives';
+import { ImageWithFallback, LanguageSwitcher } from './ui/Primitives';
 
 export interface LoginScreenProps {
   lang: Lang;
   flavor?: AppFlavor;
   onToggleLang: () => void;
+  onSelectLang?: (next: Lang) => void;
   onGoogleSignIn: () => Promise<void>;
   onEmailSignIn: (email: string, password: string) => Promise<void>;
   onEmailSignUp: (fullName: string, email: string, password: string) => Promise<void>;
@@ -93,12 +94,18 @@ export function LoginScreen({
   lang,
   flavor = 'labour',
   onToggleLang,
+  onSelectLang,
   onGoogleSignIn,
   onEmailSignIn,
   onEmailSignUp,
   onPasswordReset,
 }: LoginScreenProps) {
+  const chooseLang = (next: Lang) => {
+    if (onSelectLang) onSelectLang(next);
+    else if (next !== lang) onToggleLang();
+  };
   const isSupervisorApp = flavor === 'supervisor';
+  const isAdminApp = flavor === 'admin';
   const [mode, setMode] = useState<AuthMode>('signin');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -108,8 +115,12 @@ export function LoginScreen({
   const [err, setErr] = useState('');
   const [info, setInfo] = useState('');
   const t = APP_TEXT[lang];
-  const brandLabel = isSupervisorApp ? t.supervisorBrand : t.brand;
-  const subBrandLabel = isSupervisorApp ? t.supervisorSubtitle : t.appTitle;
+  const brandLabel = isAdminApp ? t.adminBrand : isSupervisorApp ? t.supervisorBrand : t.brand;
+  const subBrandLabel = isAdminApp
+    ? t.adminSubtitle
+    : isSupervisorApp
+      ? t.supervisorSubtitle
+      : t.appTitle;
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
@@ -231,14 +242,7 @@ export function LoginScreen({
           <span className="text-lg font-bold tracking-tight text-[#0F1B2D] whitespace-nowrap shrink-0">
             {brandLabel}
           </span>
-          <button
-            type="button"
-            onClick={onToggleLang}
-            className="inline-flex items-center gap-2 min-h-[44px] px-3.5 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Globe className="w-4 h-4 text-slate-600" />
-            <span>{t.langLabel}</span>
-          </button>
+          <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
         </div>
       </header>
 
@@ -257,10 +261,18 @@ export function LoginScreen({
                 {brandLabel} · {subBrandLabel}
               </p>
               <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-balance leading-[1.12] max-w-xl">
-                {isSupervisorApp ? t.supervisorSignInTitle : t.signInTitle}
+                {isAdminApp
+                  ? t.adminSignInTitle
+                  : isSupervisorApp
+                    ? t.supervisorSignInTitle
+                    : t.signInTitle}
               </h1>
               <p className="text-sm sm:text-base text-slate-200 mt-3 max-w-lg leading-relaxed">
-                {isSupervisorApp ? t.supervisorSignInSubtitle : t.signInSubtitle}
+                {isAdminApp
+                  ? t.adminSignInSubtitle
+                  : isSupervisorApp
+                    ? t.supervisorSignInSubtitle
+                    : t.signInSubtitle}
               </p>
             </div>
           </div>
@@ -270,13 +282,17 @@ export function LoginScreen({
               <div className="flex items-center gap-2 text-xs font-medium text-slate-500 mb-4">
                 <Lock className="w-3.5 h-3.5 text-slate-500" />
                 <span>
-                  {isSupervisorApp
+                  {isAdminApp
                     ? lang === 'hi'
-                      ? 'सुपरवाइजर व एडमिन पोर्टल · साइट सिंक'
-                      : 'Supervisor & Admin Portal · Site Sync'
-                    : lang === 'hi'
-                      ? 'सुरक्षित कर्मचारी लॉगिन · निजी डेटा'
-                      : 'Private Worker Account · Secure Access'}
+                      ? 'अधिकृत एडमिन कंट्रोल · पूर्ण एक्सेस'
+                      : 'Authorized Admin Control · Full Access'
+                    : isSupervisorApp
+                      ? lang === 'hi'
+                        ? 'सुपरवाइजर व एडमिन पोर्टल · साइट सिंक'
+                        : 'Supervisor & Admin Portal · Site Sync'
+                      : lang === 'hi'
+                        ? 'सुरक्षित कर्मचारी लॉगिन · निजी डेटा'
+                        : 'Private Worker Account · Secure Access'}
                 </span>
               </div>
 
@@ -499,6 +515,7 @@ export function VerifyEmailScreen({
   flavor = 'labour',
   email,
   onToggleLang,
+  onSelectLang,
   onCheckVerified,
   onResend,
   onLogout,
@@ -507,15 +524,21 @@ export function VerifyEmailScreen({
   flavor?: AppFlavor;
   email: string;
   onToggleLang: () => void;
+  onSelectLang?: (next: Lang) => void;
   onCheckVerified: () => Promise<boolean>;
   onResend: () => Promise<void>;
   onLogout: () => Promise<void>;
 }) {
+  const chooseLang = (next: Lang) => {
+    if (onSelectLang) onSelectLang(next);
+    else if (next !== lang) onToggleLang();
+  };
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const t = APP_TEXT[lang];
-  const brandLabel = flavor === 'supervisor' ? t.supervisorBrand : t.brand;
+  const brandLabel =
+    flavor === 'admin' ? t.adminBrand : flavor === 'supervisor' ? t.supervisorBrand : t.brand;
 
   const handleCheck = async () => {
     setErr('');
@@ -560,14 +583,7 @@ export function VerifyEmailScreen({
       <header className="w-full pt-safe bg-[#F6F7F9]">
         <div className="w-full max-w-3xl mx-auto px-4 h-16 flex items-center justify-between">
           <span className="text-lg font-bold tracking-tight text-[#0F1B2D]">{brandLabel}</span>
-          <button
-            type="button"
-            onClick={onToggleLang}
-            className="inline-flex items-center gap-2 min-h-[44px] px-3.5 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 cursor-pointer"
-          >
-            <Globe className="w-4 h-4 text-slate-600" />
-            <span>{t.langLabel}</span>
-          </button>
+          <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
         </div>
       </header>
 

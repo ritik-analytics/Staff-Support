@@ -1,6 +1,23 @@
-import { useMemo, useState } from 'react';
-import { CheckCircle2, Clock, MessageSquareWarning, XCircle } from 'lucide-react';
-import { getMillis } from '../../types';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  CheckCircle2,
+  Clock,
+  MessageSquareWarning,
+  Paperclip,
+  Receipt,
+  XCircle,
+} from 'lucide-react';
+import { loadEvidencePreview } from '../../lib/evidenceStore';
+import {
+  appendAuditLog,
+  evaluateComplaintSla,
+  evaluateRequestSla,
+  formatActionNote,
+  loadSlaConfig,
+  parsePaymentMeta,
+} from '../../lib/slaEngine';
 import type {
   Lang,
   RequestStatus,
@@ -11,7 +28,7 @@ import type {
 } from '../../types';
 import { formatINR, SectionHeader, StatusText } from '../ui/Primitives';
 
-type QueueFilter = 'pending' | 'escalated' | 'urgent' | 'leave' | 'advance' | 'complaints' | 'history';
+type QueueFilter = 'pending' | 'escalated' | 'urgent' | 'leave' | 'advance' | 'attendance' | 'complaints' | 'history';
 
 export function SupervisorApprovalsView({
   lang,
@@ -21,6 +38,7 @@ export function SupervisorApprovalsView({
   teamLeaves,
   onProcessRequest,
   onResolveComplaint,
+  actorLabel = 'Supervisor',
 }: {
   lang: Lang;
   workers: WorkerProfile[];
@@ -39,10 +57,21 @@ export function SupervisorApprovalsView({
     nextStatus: 'in_review' | 'resolved';
     resolutionNote: string;
   }) => Promise<void>;
+  actorLabel?: string;
 }) {
   const [filter, setFilter] = useState<QueueFilter>('pending');
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [approvedAmounts, setApprovedAmounts] = useState<Record<string, string>>({});
+  const [utrInputs, setUtrInputs] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const slaConfig = loadSlaConfig();
 
   const workerMap = useMemo(() => {
     const m = new Map<string, WorkerProfile>();
@@ -69,10 +98,10 @@ export function SupervisorApprovalsView({
   const escalatedRequests = useMemo(
     () =>
       activeRequests.filter((r) => {
-        const hrs = (Date.now() - getMillis(r.createdAt)) / 3600000;
-        return r.status === 'escalated' || (r.slaHours > 0 && hrs >= r.slaHours);
+        const sla = evaluateRequestSla(r, slaConfig, nowMs);
+        return r.status === 'escalated' || sla.isOverdue || sla.needsSupervisorEscalation;
       }),
-    [activeRequests]
+    [activeRequests, slaConfig, nowMs]
   );
 
   const displayedRequests = useMemo(() => {
@@ -81,6 +110,9 @@ export function SupervisorApprovalsView({
     if (filter === 'urgent') return activeRequests.filter((r) => r.requestType === 'urgent_money');
     if (filter === 'leave') return activeRequests.filter((r) => r.requestType === 'leave');
     if (filter === 'advance') return activeRequests.filter((r) => r.requestType === 'advance');
+    if (filter === 'attendance') {
+      return activeRequests.filter((r) => r.requestType === 'attendance_correction');
+    }
     if (filter === 'history') {
       return queueRequests.filter((r) => !['pending', 'escalated'].includes(r.status));
     }
@@ -99,15 +131,34 @@ export function SupervisorApprovalsView({
     };
   };
 
-  const handleRequestAction = async (req: WorkerRequest, nextStatus: RequestStatus) => {
+  const handleRequestAction = async (
+    req: WorkerRequest,
+    nextStatus: RequestStatus,
+    stage?: 'SUPERVISOR' | 'HR' | 'ADMIN'
+  ) => {
     setBusyId(req.id);
+    const isMoney = req.requestType === 'advance' || req.requestType === 'urgent_money';
+    const parsedAmt = isMoney ? Number(approvedAmounts[req.id] || req.amount || 0) : 0;
+    const formattedNote = formatActionNote(notes[req.id] || '', {
+      stage,
+      approvedAmount: nextStatus === 'approved' && parsedAmt > 0 ? parsedAmt : undefined,
+      utr: nextStatus === 'approved' ? utrInputs[req.id] : undefined,
+    });
     try {
       await onProcessRequest({
         worker: workerMap.get(req.ownerId),
         request: req,
         nextStatus,
-        adminNote: notes[req.id] || '',
+        adminNote: formattedNote,
         expectedDate: req.targetDate,
+      });
+      appendAuditLog({
+        actor: actorLabel,
+        role: actorLabel.toLowerCase().includes('admin') ? 'admin' : 'supervisor',
+        action: stage ? `FORWARD_TO_${stage}` : nextStatus.toUpperCase(),
+        entityType: 'request',
+        entityId: req.id,
+        details: `${req.title} (${req.workerName || 'Worker'})${parsedAmt > 0 ? ` · ₹${parsedAmt}` : ''}${utrInputs[req.id] ? ` · UTR ${utrInputs[req.id]}` : ''}`,
       });
     } finally {
       setBusyId(null);
@@ -124,6 +175,14 @@ export function SupervisorApprovalsView({
         complaint: cmp,
         nextStatus,
         resolutionNote: notes[cmp.id] || '',
+      });
+      appendAuditLog({
+        actor: actorLabel,
+        role: actorLabel.toLowerCase().includes('admin') ? 'admin' : 'supervisor',
+        action: `COMPLAINT_${nextStatus.toUpperCase()}`,
+        entityType: 'complaint',
+        entityId: cmp.trackingCode,
+        details: `${cmp.category} · ${notes[cmp.id] || ''}`.trim(),
       });
     } finally {
       setBusyId(null);
@@ -149,6 +208,11 @@ export function SupervisorApprovalsView({
       count: activeRequests.filter((r) => r.requestType === 'advance').length,
     },
     {
+      id: 'attendance',
+      label: lang === 'hi' ? 'GPS पंच' : 'GPS Punch',
+      count: activeRequests.filter((r) => r.requestType === 'attendance_correction').length,
+    },
+    {
       id: 'complaints',
       label: lang === 'hi' ? 'शिकायतें' : 'Complaints',
       count: openComplaints.length,
@@ -162,8 +226,8 @@ export function SupervisorApprovalsView({
         title={lang === 'hi' ? 'अनुरोध व शिकायत स्वीकृति' : 'Requests & Complaints Queue'}
         subtitle={
           lang === 'hi'
-            ? 'एडवांस, तत्काल पैसे, छुट्टी (1-of-10 नियम) व रूम शिकायतें यहीं से मंजूर करें'
-            : 'Approve advance, urgent money, leave (1-of-10 rule), room tickets, and corrections'
+            ? 'Worker → Supervisor → HR → Admin चेन · UTR भुगतान संदर्भ, GPS पंच सत्यापन व 2-घंटे SLA एस्केलेशन'
+            : 'Worker → Supervisor → HR → Admin workflow · UTR tracking, GPS punch verification & 2h SLA escalation'
         }
       />
 
@@ -185,6 +249,57 @@ export function SupervisorApprovalsView({
         ))}
       </div>
 
+      {filter === 'leave' ? (
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-bold text-slate-900">
+              {lang === 'hi'
+                ? '14-दिन टीम छुट्टी उपलब्धता कैलेंडर (अधिकतम 1 प्रति 10 वर्कर)'
+                : '14-Day Team Leave Coverage Calendar (Max 1 per 10 Workers)'}
+            </h3>
+            <span className="text-[11px] text-slate-500">
+              {lang === 'hi' ? 'हरा = स्लॉट खाली · लाल = भरा हुआ' : 'Green = Slot open · Red = Full'}
+            </span>
+          </div>
+          <div className="grid grid-cols-7 sm:grid-cols-14 gap-1.5">
+            {Array.from({ length: 14 }).map((_, idx) => {
+              const dt = new Date(Date.now() + idx * 86400000);
+              const iso = dt.toISOString().slice(0, 10);
+              const dayNum = dt.getDate();
+              const approved = teamLeaves
+                .filter((s) => s.date === iso)
+                .reduce((acc, s) => acc + (Number(s.approvedCount) || 0), 0);
+              const pending = requests.filter(
+                (r) => r.requestType === 'leave' && !r.isEmergency && r.targetDate === iso && r.status === 'pending'
+              ).length;
+              const maxAllowed = Math.max(
+                1,
+                teamLeaves.find((s) => s.date === iso)?.maxAllowed || Math.floor(Math.max(10, workers.length) / 10)
+              );
+              const full = approved >= maxAllowed;
+              return (
+                <div
+                  key={iso}
+                  title={`${iso}: ${approved}/${maxAllowed} approved, ${pending} pending`}
+                  className={`rounded-xl border p-1.5 text-center tabular-nums ${
+                    full
+                      ? 'bg-red-50 border-red-200 text-red-800'
+                      : approved > 0 || pending > 0
+                        ? 'bg-amber-50 border-amber-200 text-amber-900'
+                        : 'bg-emerald-50/70 border-emerald-200 text-emerald-800'
+                  }`}
+                >
+                  <p className="text-xs font-bold">{dayNum}</p>
+                  <p className="text-[10px] font-semibold">
+                    {approved}/{maxAllowed}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
       {filter === 'complaints' ? (
         openComplaints.length === 0 ? (
           <div className="bg-white border border-slate-200/90 rounded-2xl p-6 text-sm text-slate-500">
@@ -194,14 +309,14 @@ export function SupervisorApprovalsView({
           <div className="space-y-3">
             {openComplaints.map((cmp) => {
               const w = workerMap.get(cmp.ownerId);
-              const hoursElapsed = Math.max(
-                0,
-                Math.round((Date.now() - getMillis(cmp.createdAt)) / 3600000)
-              );
+              const sla = evaluateComplaintSla(cmp, slaConfig, nowMs);
+              const preview = cmp.evidenceName ? loadEvidencePreview(cmp.evidenceName) : '';
               return (
                 <div
                   key={cmp.id}
-                  className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-3"
+                  className={`bg-white border rounded-2xl p-5 space-y-3 ${
+                    sla.isOverdue ? 'border-red-300 bg-red-50/20' : 'border-slate-200/90'
+                  }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -214,12 +329,34 @@ export function SupervisorApprovalsView({
                         <span>{cmp.category.replaceAll('_', ' ')}</span>
                       </h3>
                       <p className="text-sm text-slate-700 mt-1">{cmp.description}</p>
-                      <p className="text-xs text-slate-500 mt-1 font-mono">
-                        SLA: {cmp.slaHours}h · Elapsed: {hoursElapsed}h
+                      <p
+                        className={`text-xs mt-1.5 font-medium flex items-center gap-1.5 ${
+                          sla.isOverdue ? 'text-red-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {sla.isOverdue ? (
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                        ) : (
+                          <Clock className="w-3.5 h-3.5" />
+                        )}
+                        <span>{lang === 'hi' ? sla.labelHi : sla.labelEn}</span>
                       </p>
+                      {cmp.evidenceName ? (
+                        <p className="text-xs text-slate-500 mt-1 font-mono flex items-center gap-1">
+                          <Paperclip className="w-3 h-3" /> {cmp.evidenceType}: {cmp.evidenceName}
+                        </p>
+                      ) : null}
                     </div>
                     <StatusText status={cmp.status} lang={lang} />
                   </div>
+
+                  {preview ? (
+                    <img
+                      src={preview}
+                      alt={cmp.evidenceName}
+                      className="w-20 h-20 rounded-xl object-cover border border-slate-200"
+                    />
+                  ) : null}
 
                   <input
                     type="text"
@@ -228,7 +365,7 @@ export function SupervisorApprovalsView({
                     placeholder={
                       lang === 'hi' ? 'समाधान टिप्पणी लिखें...' : 'Enter action / resolution note...'
                     }
-                    className="w-full h-11 rounded-xl border border-slate-200 px-3.5 text-sm"
+                    className="w-full h-11 rounded-xl border border-slate-200 px-3.5 text-sm bg-white"
                   />
 
                   <div className="flex flex-wrap gap-2">
@@ -262,17 +399,21 @@ export function SupervisorApprovalsView({
         <div className="space-y-3">
           {displayedRequests.map((req) => {
             const w = workerMap.get(req.ownerId);
+            const sla = evaluateRequestSla(req, slaConfig, nowMs);
+            const meta = parsePaymentMeta(req.adminNote);
+            const isMoney = req.requestType === 'advance' || req.requestType === 'urgent_money';
             const leaveSlot =
               req.requestType === 'leave' && !req.isEmergency ? getTeamLeaveUsage(w, req) : null;
             const slotFull = leaveSlot ? leaveSlot.approved >= leaveSlot.maxAllowed : false;
             const isActive = ['pending', 'escalated'].includes(req.status);
+            const preview = req.attachmentName ? loadEvidencePreview(req.attachmentName) : '';
 
             return (
               <div
                 key={req.id}
                 className={`bg-white border rounded-2xl p-5 space-y-3 ${
-                  req.requestType === 'urgent_money' && isActive
-                    ? 'border-amber-300 bg-amber-50/30'
+                  (req.requestType === 'urgent_money' || sla.isOverdue || sla.needsSupervisorEscalation) && isActive
+                    ? 'border-amber-300 bg-amber-50/25'
                     : 'border-slate-200/90'
                 }`}
               >
@@ -282,25 +423,63 @@ export function SupervisorApprovalsView({
                       {w?.fullName || req.workerName || 'Worker'} · {w?.employeeCode || ''} ·{' '}
                       {req.targetDate}
                     </p>
-                    <h3 className="text-base font-bold text-slate-900 mt-0.5">
-                      {req.title}
-                      {req.amount > 0 ? (
-                        <span className="font-mono text-amber-800 ml-2">
-                          {formatINR(req.amount)}
+                    <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                      <h3 className="text-base font-bold text-slate-900">
+                        {req.title}
+                        {req.amount > 0 ? (
+                          <span className="font-mono text-amber-800 ml-2">
+                            {formatINR(req.amount)}
+                          </span>
+                        ) : null}
+                      </h3>
+                      {meta.stage ? (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                          {meta.stage}
                         </span>
                       ) : null}
-                    </h3>
+                    </div>
                     <p className="text-sm text-slate-700 mt-1">{req.reason}</p>
-                    <p className="text-xs text-slate-500 mt-1 font-mono flex items-center gap-2">
-                      <Clock className="w-3.5 h-3.5 text-slate-400" />
+                    {req.attachmentName ? (
+                      <p className="text-xs text-slate-500 mt-1 font-mono flex items-center gap-1">
+                        <Paperclip className="w-3 h-3" /> {req.attachmentName}
+                      </p>
+                    ) : null}
+                    <p
+                      className={`text-xs mt-1.5 font-medium flex items-center gap-1.5 ${
+                        isActive && (sla.isOverdue || sla.needsSupervisorEscalation)
+                          ? 'text-red-700'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {isActive && sla.isOverdue ? (
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                      ) : (
+                        <Clock className="w-3.5 h-3.5 text-slate-400" />
+                      )}
                       <span>
-                        {req.requestType.replaceAll('_', ' ')} · SLA {req.slaHours}h
+                        {lang === 'hi' ? sla.labelHi : sla.labelEn}
                         {req.isEmergency ? ' · EMERGENCY' : ''}
                       </span>
                     </p>
                   </div>
                   <StatusText status={req.status} lang={lang} />
                 </div>
+
+                {preview ? (
+                  <img
+                    src={preview}
+                    alt={req.attachmentName}
+                    className="w-20 h-20 rounded-xl object-cover border border-slate-200"
+                  />
+                ) : null}
+
+                {sla.needsSupervisorEscalation && isActive ? (
+                  <div className="rounded-xl px-3.5 py-2 text-xs font-semibold bg-red-50 text-red-800 border border-red-200">
+                    {lang === 'hi'
+                      ? `ऑटो-एस्केलेशन अलर्ट: सुपरवाइजर द्वारा ${slaConfig.supervisorAutoEscalateHours} घंटे के भीतर फॉरवर्ड नहीं हुआ`
+                      : `Auto-Escalation Alert: Not forwarded by supervisor within ${slaConfig.supervisorAutoEscalateHours}h target`}
+                  </div>
+                ) : null}
 
                 {leaveSlot && isActive ? (
                   <div
@@ -318,12 +497,45 @@ export function SupervisorApprovalsView({
 
                 {isActive ? (
                   <>
+                    {isMoney ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            {lang === 'hi' ? 'स्वीकृत राशि (₹)' : 'Approved Amount (₹)'}
+                          </label>
+                          <input
+                            type="number"
+                            value={approvedAmounts[req.id] ?? String(req.amount || '')}
+                            onChange={(e) =>
+                              setApprovedAmounts((p) => ({ ...p, [req.id]: e.target.value }))
+                            }
+                            className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm font-mono bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1 flex items-center gap-1">
+                            <Receipt className="w-3 h-3" />
+                            <span>{lang === 'hi' ? 'UTR / भुगतान संदर्भ' : 'UTR / Payment Ref'}</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={utrInputs[req.id] ?? meta.utr ?? ''}
+                            onChange={(e) =>
+                              setUtrInputs((p) => ({ ...p, [req.id]: e.target.value }))
+                            }
+                            placeholder="UTR1234567890"
+                            className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm font-mono bg-white"
+                          />
+                        </div>
+                      </div>
+                    ) : null}
+
                     <input
                       type="text"
-                      value={notes[req.id] ?? req.adminNote}
+                      value={notes[req.id] ?? meta.cleanNote}
                       onChange={(e) => setNotes((p) => ({ ...p, [req.id]: e.target.value }))}
                       placeholder={
-                        lang === 'hi' ? 'सुपरवाइजर टिप्पणी लिखें...' : 'Add supervisor note...'
+                        lang === 'hi' ? 'टिप्पणी लिखें (Supervisor / HR / Admin)...' : 'Add review / approval remark...'
                       }
                       className="w-full h-11 rounded-xl border border-slate-200 px-3.5 text-sm bg-white"
                     />
@@ -357,6 +569,26 @@ export function SupervisorApprovalsView({
                       <button
                         type="button"
                         disabled={busyId === req.id}
+                        onClick={() => handleRequestAction(req, 'pending', 'HR')}
+                        className="min-h-[42px] px-4 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 hover:bg-indigo-100 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                      >
+                        <ArrowUpRight className="w-4 h-4" />
+                        <span>{lang === 'hi' ? 'HR को फॉरवर्ड' : 'Forward to HR'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busyId === req.id}
+                        onClick={() => handleRequestAction(req, 'escalated', 'ADMIN')}
+                        className="min-h-[42px] px-4 rounded-xl bg-amber-100 text-amber-900 hover:bg-amber-200 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                      >
+                        <ArrowUpRight className="w-4 h-4" />
+                        <span>{lang === 'hi' ? 'Admin को भेजें' : 'Escalate Admin'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busyId === req.id}
                         onClick={() => handleRequestAction(req, 'rejected')}
                         className="min-h-[42px] px-4 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
                       >
@@ -365,10 +597,17 @@ export function SupervisorApprovalsView({
                       </button>
                     </div>
                   </>
-                ) : req.adminNote ? (
-                  <p className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2">
-                    {req.adminNote}
-                  </p>
+                ) : (meta.approvedAmount || meta.utr || meta.cleanNote) ? (
+                  <div className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2 space-y-0.5">
+                    {(meta.approvedAmount || meta.utr) ? (
+                      <p className="font-mono text-emerald-800 font-semibold">
+                        {meta.approvedAmount ? `Approved: ${formatINR(meta.approvedAmount)}` : ''}
+                        {meta.approvedAmount && meta.utr ? ' · ' : ''}
+                        {meta.utr ? `UTR: ${meta.utr}` : ''}
+                      </p>
+                    ) : null}
+                    {meta.cleanNote ? <p>{meta.cleanNote}</p> : null}
+                  </div>
                 ) : null}
               </div>
             );

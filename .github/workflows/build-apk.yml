@@ -1,4 +1,4 @@
-name: Build & Release Android APKs (Labour + Supervisor)
+name: Build & Release Android APKs (Labour + Supervisor + Admin)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: 'Release tag (e.g. v1.1.0)'
+        description: 'Release tag (e.g. v1.4.0)'
         required: false
         default: ''
 
@@ -16,9 +16,9 @@ permissions:
 
 jobs:
   build-apks:
-    name: Build Signed Labour & Supervisor APKs
+    name: Build Signed Labour, Supervisor & Admin APKs
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
 
     steps:
       - name: Checkout repository
@@ -49,30 +49,35 @@ jobs:
 
       - name: Prepare signing keystore
         env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           STORE_PW="$KEYSTORE_PASSWORD"
           KEY_PW="$KEY_PASSWORD"
-          if [ -z "$STORE_PW" ]; then
-            STORE_PW="$(openssl rand -hex 16)"
-            echo "::add-mask::$STORE_PW"
-          fi
-          if [ -z "$KEY_PW" ]; then
-            KEY_PW="$STORE_PW"
+          mkdir -p release-output
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PW" ]; then
+            echo "Using permanent signing keystore from GitHub Secrets..."
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+            if [ -z "$KEY_PW" ]; then KEY_PW="$STORE_PW"; fi
+          else
+            if [ -z "$STORE_PW" ]; then
+              STORE_PW="$(openssl rand -hex 16)"
+              echo "::add-mask::$STORE_PW"
+            fi
+            if [ -z "$KEY_PW" ]; then KEY_PW="$STORE_PW"; fi
+            keytool -genkeypair -v \
+              -keystore release.keystore \
+              -alias svr_suite \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$STORE_PW" \
+              -keypass "$KEY_PW" \
+              -dname "CN=SVR Engineering, OU=Workforce Suite, O=SVR Engineering, L=Gurugram, ST=HR, C=IN"
           fi
           echo "APK_STORE_PW=$STORE_PW" >> "$GITHUB_ENV"
           echo "APK_KEY_PW=$KEY_PW" >> "$GITHUB_ENV"
-          mkdir -p release-output
-          keytool -genkeypair -v \
-            -keystore release.keystore \
-            -alias svr_suite \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -storepass "$STORE_PW" \
-            -keypass "$KEY_PW" \
-            -dname "CN=SVR Engineering, OU=Workforce Suite, O=SVR Engineering, L=Gurugram, ST=HR, C=IN"
 
       - name: Build SVR Labour APK (com.svrengineering.labour)
         run: |
@@ -88,6 +93,9 @@ jobs:
           sed -i 's/minifyEnabled true/minifyEnabled false/g' android/app/build.gradle
           if ! grep -q "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml; then
             sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' android/app/src/main/AndroidManifest.xml
+          fi
+          if ! grep -q "android.permission.ACCESS_FINE_LOCATION" android/app/src/main/AndroidManifest.xml; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <application|' android/app/src/main/AndroidManifest.xml
           fi
           sed -i 's|<string name="app_name">.*</string>|<string name="app_name">SVR Labour</string>|' android/app/src/main/res/values/strings.xml
           sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">SVR Labour</string>|' android/app/src/main/res/values/strings.xml
@@ -131,6 +139,38 @@ jobs:
             --out release-output/SVR-Engineering-Supervisor.apk \
             release-output/supervisor-aligned.apk
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose release-output/SVR-Engineering-Supervisor.apk
+
+      - name: Build SVR Admin APK (com.svrengineering.admin)
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          BUILD_TOOLS_DIR=$(ls -d "$SDK_ROOT"/build-tools/[0-9]*.[0-9]*.[0-9]* 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$BUILD_TOOLS_DIR" ]; then
+            BUILD_TOOLS_DIR=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
+          fi
+          VITE_APP_FLAVOR=admin npm run build
+          rm -rf android
+          VITE_APP_FLAVOR=admin npx cap add android
+          VITE_APP_FLAVOR=admin npx cap sync android
+          sed -i 's/minifyEnabled true/minifyEnabled false/g' android/app/build.gradle
+          if ! grep -q "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET" />\n    <application|' android/app/src/main/AndroidManifest.xml
+          fi
+          if ! grep -q "android.permission.ACCESS_FINE_LOCATION" android/app/src/main/AndroidManifest.xml; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <application|' android/app/src/main/AndroidManifest.xml
+          fi
+          sed -i 's|<string name="app_name">.*</string>|<string name="app_name">SVR Admin</string>|' android/app/src/main/res/values/strings.xml
+          sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">SVR Admin</string>|' android/app/src/main/res/values/strings.xml
+          (cd android && chmod +x gradlew && ./gradlew assembleRelease --no-daemon)
+          RAW_APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          "$BUILD_TOOLS_DIR/zipalign" -f -v 4 "$RAW_APK" release-output/admin-aligned.apk
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks release.keystore \
+            --ks-key-alias svr_suite \
+            --ks-pass "env:APK_STORE_PW" \
+            --key-pass "env:APK_KEY_PW" \
+            --out release-output/SVR-Engineering-Admin.apk \
+            release-output/admin-aligned.apk
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose release-output/SVR-Engineering-Admin.apk
           rm -f release-output/*-aligned.apk
           ls -lh release-output/
 
@@ -141,21 +181,23 @@ jobs:
           path: |
             release-output/SVR-Engineering-Labour-Support.apk
             release-output/SVR-Engineering-Supervisor.apk
+            release-output/SVR-Engineering-Admin.apk
 
-      - name: Create GitHub Release with Both APKs
+      - name: Create GitHub Release with All 3 APKs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ github.event.inputs.version_tag }}"
           if [ -z "$TAG" ]; then
-            TAG="v1.1.${{ github.run_number }}"
+            TAG="v1.4.${{ github.run_number }}"
           fi
-          TITLE="SVR Engineering – Labour & Supervisor Suite ${TAG}"
-          NOTES="Signed Android release APKs with real-time Firebase sync:\n\n- \`SVR-Engineering-Labour-Support.apk\` (\`com.svrengineering.labour\`)\n- \`SVR-Engineering-Supervisor.apk\` (\`com.svrengineering.supervisor\`)\n\nBoth apps can be installed side by side on the same Android phone."
+          TITLE="SVR Engineering – Labour, Supervisor & Admin Suite ${TAG}"
+          NOTES="Signed Android release APKs with real-time Firebase sync and original app logo:\n\n- \`SVR-Engineering-Labour-Support.apk\` (\`com.svrengineering.labour\`)\n- \`SVR-Engineering-Supervisor.apk\` (\`com.svrengineering.supervisor\`)\n- \`SVR-Engineering-Admin.apk\` (\`com.svrengineering.admin\`)\n\nAll 3 apps can be installed side by side on the same Android phone."
           gh release delete "$TAG" --yes 2>/dev/null || true
           gh release create "$TAG" \
             release-output/SVR-Engineering-Labour-Support.apk \
             release-output/SVR-Engineering-Supervisor.apk \
+            release-output/SVR-Engineering-Admin.apk \
             --title "$TITLE" \
             --notes "$(printf '%b' "$NOTES")" \
             --latest

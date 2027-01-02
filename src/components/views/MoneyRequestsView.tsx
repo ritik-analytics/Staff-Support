@@ -1,8 +1,12 @@
-import { useState } from 'react';
-import { AlertTriangle, Clock, Zap } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Clock, Paperclip, Receipt, Zap } from 'lucide-react';
+import { tryUploadPrivateEvidence } from '../../lib/cloudSync';
+import { compressImageToDataUrl, loadEvidencePreview, saveEvidencePreview } from '../../lib/evidenceStore';
 import { APP_TEXT, URGENT_CATEGORIES } from '../../lib/i18n';
-import { getMillis, type Lang, type WorkerRequest } from '../../types';
+import { evaluateRequestSla, loadSlaConfig, parsePaymentMeta } from '../../lib/slaEngine';
+import type { Lang, WorkerRequest } from '../../types';
 import { formatINR, InfoBanner, SectionHeader, StatusText } from '../ui/Primitives';
+import { VoiceInputButton } from '../ui/VoiceInputButton';
 
 export function MoneyRequestsView({
   mode,
@@ -16,8 +20,13 @@ export function MoneyRequestsView({
   mode: 'advance' | 'urgent_money';
   lang: Lang;
   requests: WorkerRequest[];
-  onCreateAdvance: (amount: number, reason: string) => Promise<void>;
-  onCreateUrgent: (amount: number, category: string, reason: string) => Promise<void>;
+  onCreateAdvance: (amount: number, reason: string, attachmentName?: string) => Promise<void>;
+  onCreateUrgent: (
+    amount: number,
+    category: string,
+    reason: string,
+    attachmentName?: string
+  ) => Promise<void>;
   onCancel: (id: string) => Promise<void>;
   onEscalate: (id: string, note: string) => Promise<void>;
 }) {
@@ -26,10 +35,39 @@ export function MoneyRequestsView({
   const [amount, setAmount] = useState(isUrgent ? '1500' : '5000');
   const [category, setCategory] = useState<string>(URGENT_CATEGORIES[0].key);
   const [reason, setReason] = useState('');
+  const [attachmentName, setAttachmentName] = useState('');
+  const [attachmentPreview, setAttachmentPreview] = useState('');
   const [busy, setBusy] = useState(false);
   const [formErr, setFormErr] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const list = requests.filter((r) => r.requestType === mode);
+  const slaConfig = loadSlaConfig();
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const cleanName = file.name.slice(0, 120);
+    setAttachmentName(cleanName);
+    const owner = requests[0]?.ownerId || 'worker';
+    void tryUploadPrivateEvidence(owner, 'bills', file);
+    if (file.type.startsWith('image/')) {
+      try {
+        const compressed = await compressImageToDataUrl(file, 480, 0.65);
+        setAttachmentPreview(compressed);
+        saveEvidencePreview(cleanName, compressed);
+      } catch {
+        setAttachmentPreview('');
+      }
+    } else {
+      setAttachmentPreview('');
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,21 +92,16 @@ export function MoneyRequestsView({
     setBusy(true);
     try {
       if (isUrgent) {
-        await onCreateUrgent(num, category, reason.trim());
+        await onCreateUrgent(num, category, reason.trim(), attachmentName);
       } else {
-        await onCreateAdvance(num, reason.trim());
+        await onCreateAdvance(num, reason.trim(), attachmentName);
       }
       setReason('');
+      setAttachmentName('');
+      setAttachmentPreview('');
     } finally {
       setBusy(false);
     }
-  };
-
-  const getSlaStatus = (req: WorkerRequest) => {
-    const elapsedMin = Math.max(0, Math.floor((Date.now() - getMillis(req.createdAt)) / 60000));
-    const remainingMin = 60 - elapsedMin;
-    if (remainingMin <= 0) return { overdue: true, text: lang === 'hi' ? '1 घंटे से अधिक समय हो गया' : 'Past 1-hr SLA target' };
-    return { overdue: false, text: lang === 'hi' ? `लक्ष्य शेष: ${remainingMin} मिनट` : `SLA target: ${remainingMin} min left` };
   };
 
   return (
@@ -78,11 +111,11 @@ export function MoneyRequestsView({
         subtitle={
           isUrgent
             ? lang === 'hi'
-              ? 'विशेष प्राथमिकता सहायता · 1 घंटे में समाधान लक्ष्य'
-              : 'Special priority emergency payout · 1-hour resolution target'
+              ? `विशेष प्राथमिकता सहायता · ${slaConfig.emergencyMoneyHours} घंटे में समाधान लक्ष्य · बिल/फोटो सबूत सहित`
+              : `Priority emergency payout · ${slaConfig.emergencyMoneyHours}-hr target SLA · Bill/photo evidence supported`
             : lang === 'hi'
-              ? 'अपनी जरूरत के अनुसार एडवांस राशि के लिए आवेदन करें'
-              : 'Request a salary advance and track approval & deductions'
+              ? 'अपनी जरूरत के अनुसार एडवांस राशि के लिए आवेदन करें और UTR/भुगतान स्थिति ट्रैक करें'
+              : 'Request a salary advance, attach supporting proof, and track UTR / payment status'
         }
       />
 
@@ -143,15 +176,21 @@ export function MoneyRequestsView({
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-            {isUrgent
-              ? lang === 'hi'
-                ? 'इमरजेंसी कारण (अनिवार्य)'
-                : 'Emergency Reason (Required)'
-              : lang === 'hi'
-                ? 'एडवांस का कारण'
-                : 'Reason for Advance'}
-          </label>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+            <label className="block text-xs font-medium text-slate-700">
+              {isUrgent
+                ? lang === 'hi'
+                  ? 'इमरजेंसी कारण (अनिवार्य)'
+                  : 'Emergency Reason (Required)'
+                : lang === 'hi'
+                  ? 'एडवांस का कारण'
+                  : 'Reason for Advance'}
+            </label>
+            <VoiceInputButton
+              lang={lang}
+              onTranscript={(txt) => setReason((prev) => (prev ? `${prev} ${txt}` : txt))}
+            />
+          </div>
           <textarea
             required
             minLength={5}
@@ -170,6 +209,55 @@ export function MoneyRequestsView({
             }
             className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#0F1B2D]"
           />
+        </div>
+
+        {/* Supporting Bill / Photo Evidence (PDF §4.4) */}
+        <div>
+          <label className="block text-xs font-medium text-slate-700 mb-1.5">
+            {isUrgent
+              ? lang === 'hi'
+                ? 'बिल / फोटो सबूत संलग्न करें (दवाई/अस्पताल/रसीद)'
+                : 'Supporting Bill / Photo Evidence (optional / recommended)'
+              : lang === 'hi'
+                ? 'सहायक रसीद / दस्तावेज (वैकल्पिक)'
+                : 'Supporting Receipt / Document (optional)'}
+          </label>
+          <label className="flex items-center gap-3 min-h-[48px] px-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 hover:bg-slate-100 cursor-pointer text-sm text-slate-700">
+            <Paperclip className="w-4 h-4 text-slate-500 shrink-0" />
+            <span className="truncate">
+              {attachmentName
+                ? attachmentName
+                : lang === 'hi'
+                  ? 'बिल या फोटो चुनें / कैमरा से खींचें'
+                  : 'Choose bill photo or capture image'}
+            </span>
+            <input
+              type="file"
+              accept="image/*,.pdf"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+          </label>
+          {attachmentPreview ? (
+            <div className="mt-2.5 flex items-center gap-3 p-2 rounded-xl bg-slate-50 border border-slate-200">
+              <img
+                src={attachmentPreview}
+                alt="Bill preview"
+                className="w-12 h-12 rounded-lg object-cover border border-slate-300"
+              />
+              <p className="text-xs text-slate-600 truncate flex-1">{attachmentName}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setAttachmentName('');
+                  setAttachmentPreview('');
+                }}
+                className="text-xs font-semibold text-red-700 px-2 cursor-pointer"
+              >
+                {lang === 'hi' ? 'हटाएं' : 'Remove'}
+              </button>
+            </div>
+          ) : null}
         </div>
 
         {formErr ? (
@@ -205,34 +293,97 @@ export function MoneyRequestsView({
         ) : (
           <ul className="divide-y divide-slate-100">
             {list.map((req) => {
-              const sla = isUrgent && req.status === 'pending' ? getSlaStatus(req) : null;
+              const sla = evaluateRequestSla(req, slaConfig, nowMs);
+              const meta = parsePaymentMeta(req.adminNote);
+              const preview = req.attachmentName ? loadEvidencePreview(req.attachmentName) : '';
               return (
                 <li key={req.id} className="py-4 first:pt-0 last:pb-0 space-y-2">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-base font-bold font-mono tabular-nums text-slate-900">
-                        {formatINR(req.amount)}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-base font-bold font-mono tabular-nums text-slate-900">
+                          {formatINR(req.amount)}
+                        </p>
+                        {meta.stage ? (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200">
+                            {meta.stage}
+                          </span>
+                        ) : null}
+                      </div>
                       <p className="text-sm text-slate-700 mt-0.5">{req.reason}</p>
                       <p className="text-xs text-slate-500 mt-1 font-mono">
                         {req.targetDate}
                         {req.expectedDate ? ` · Expected: ${req.expectedDate}` : ''}
+                        {req.attachmentName ? ` · 📎 ${req.attachmentName}` : ''}
                       </p>
                     </div>
                     <StatusText status={req.status} lang={lang} />
                   </div>
 
-                  {req.adminNote ? (
+                  {preview ? (
+                    <img
+                      src={preview}
+                      alt={req.attachmentName}
+                      className="w-20 h-20 rounded-xl object-cover border border-slate-200"
+                    />
+                  ) : null}
+
+                  {(meta.approvedAmount || meta.utr) ? (
+                    <div className="flex flex-wrap items-center gap-3 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 text-xs text-emerald-900 font-mono">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                      {meta.approvedAmount ? (
+                        <span>
+                          {lang === 'hi' ? 'स्वीकृत राशि:' : 'Approved:'}{' '}
+                          <strong>{formatINR(meta.approvedAmount)}</strong>
+                        </span>
+                      ) : null}
+                      {meta.utr ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Receipt className="w-3.5 h-3.5" />
+                          UTR: <strong>{meta.utr}</strong>
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {meta.cleanNote ? (
                     <p className="text-xs text-slate-600 bg-slate-50 rounded-xl px-3 py-2">
-                      {req.adminNote}
+                      {meta.cleanNote}
                     </p>
                   ) : null}
 
-                  {sla ? (
-                    <p className={`text-xs flex items-center gap-1.5 ${sla.overdue ? 'text-red-700 font-semibold' : 'text-amber-700'}`}>
-                      {sla.overdue ? <AlertTriangle className="w-3.5 h-3.5" /> : <Clock className="w-3.5 h-3.5" />}
-                      <span>{sla.text}</span>
-                    </p>
+                  {['pending', 'escalated'].includes(req.status) ? (
+                    <div className="space-y-1">
+                      <p
+                        className={`text-xs flex items-center gap-1.5 font-medium ${
+                          sla.isOverdue || sla.needsSupervisorEscalation
+                            ? 'text-red-700'
+                            : 'text-amber-700'
+                        }`}
+                      >
+                        {sla.isOverdue ? (
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                        ) : (
+                          <Clock className="w-3.5 h-3.5" />
+                        )}
+                        <span>{lang === 'hi' ? sla.labelHi : sla.labelEn}</span>
+                      </p>
+                      <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            sla.isOverdue ? 'bg-red-600' : isUrgent ? 'bg-amber-500' : 'bg-[#0F1B2D]'
+                          }`}
+                          style={{ width: `${sla.progressPct}%` }}
+                        />
+                      </div>
+                      {sla.needsSupervisorEscalation ? (
+                        <p className="text-[11px] text-red-700 font-semibold">
+                          {lang === 'hi'
+                            ? `सुपरवाइजर द्वारा ${slaConfig.supervisorAutoEscalateHours} घंटे में फॉरवर्ड नहीं हुआ — एडमिन को एस्केलेट करने योग्य!`
+                            : `Not forwarded by supervisor within ${slaConfig.supervisorAutoEscalateHours}h — eligible for Admin escalation!`}
+                        </p>
+                      ) : null}
+                    </div>
                   ) : null}
 
                   {req.status === 'pending' ? (
@@ -244,13 +395,13 @@ export function MoneyRequestsView({
                       >
                         {t.cancel}
                       </button>
-                      {isUrgent ? (
+                      {(isUrgent || sla.isOverdue || sla.needsSupervisorEscalation) ? (
                         <button
                           type="button"
                           onClick={() =>
                             onEscalate(
                               req.id,
-                              'Worker escalated urgent money request to Admin for 1-hr SLA review.'
+                              `[FWD:ADMIN] Worker escalated ${mode} request to Admin (SLA breach / urgent review).`
                             )
                           }
                           className="min-h-[38px] px-3.5 rounded-xl bg-amber-100 text-amber-900 text-xs font-semibold hover:bg-amber-200 cursor-pointer"

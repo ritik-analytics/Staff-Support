@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import {
   Ambulance,
   Bell,
@@ -18,8 +19,9 @@ import {
 } from 'lucide-react';
 import { SITE_HERO_BANNER_URL } from '../../lib/firebase';
 import { APP_TEXT, FAQ_ITEMS, PERMISSION_MATRIX, ROOM_CATEGORIES } from '../../lib/i18n';
+import { getPushState, requestPushPermission } from '../../lib/pushNotifications';
 import type { Lang, WorkerNotification, WorkerProfile, WorkerRequest } from '../../types';
-import { ImageWithFallback, InfoBanner, SectionHeader, StatusText } from '../ui/Primitives';
+import { ImageWithFallback, InfoBanner, LanguageSwitcher, SectionHeader, StatusText } from '../ui/Primitives';
 
 /* Module 10: Medical & Emergency Help */
 export function MedicalView({
@@ -392,16 +394,60 @@ export function SiteInfoView({
 /* Module 13: Notifications */
 export function NotificationsView({
   lang,
+  uid,
   notifications,
   onMarkRead,
 }: {
   lang: Lang;
+  uid?: string;
   notifications: WorkerNotification[];
   onMarkRead: (id: string) => Promise<void>;
 }) {
   const t = APP_TEXT[lang];
   const [filter, setFilter] = useState<'all' | 'unread'>('all');
-  const shown = filter === 'unread' ? notifications.filter((n) => !n.isRead) : notifications;
+  const [pushState, setPushState] = useState(() => getPushState());
+  const [pushNote, setPushNote] = useState('');
+  const [markingAll, setMarkingAll] = useState(false);
+  const unreadItems = notifications.filter((n) => !n.isRead);
+  const shown = filter === 'unread' ? unreadItems : notifications;
+
+  const handleEnablePush = async () => {
+    const res = await requestPushPermission(uid);
+    setPushState(res.state);
+    if (res.state === 'granted') {
+      setPushNote(
+        lang === 'hi'
+          ? 'अलर्ट चालू हो गए हैं!'
+          : res.savedToCloud
+            ? 'Push alerts enabled & synced!'
+            : 'Device alerts enabled!'
+      );
+    } else if (res.state === 'denied') {
+      setPushNote(
+        lang === 'hi'
+          ? 'ब्राउज़र/फोन सेटिंग में नोटिफिकेशन बंद हैं।'
+          : 'Notifications are blocked in device/browser settings.'
+      );
+    } else if (res.state === 'unsupported') {
+      setPushNote(
+        lang === 'hi'
+          ? 'यह डिवाइस अभी पुश नोटिफिकेशन सपोर्ट नहीं करता।'
+          : 'Push notifications are not supported on this WebView.'
+      );
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    if (unreadItems.length === 0) return;
+    setMarkingAll(true);
+    try {
+      for (const n of unreadItems) {
+        await onMarkRead(n.id);
+      }
+    } finally {
+      setMarkingAll(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -413,28 +459,75 @@ export function NotificationsView({
             : 'Attendance, salary, OT, advances, safety PPE, and site notices'
         }
         action={
-          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setFilter('all')}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold cursor-pointer ${
-                filter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              {lang === 'hi' ? 'सभी' : 'All'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilter('unread')}
-              className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold cursor-pointer ${
-                filter === 'unread' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              {lang === 'hi' ? 'अपठित' : 'Unread'}
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {unreadItems.length > 0 ? (
+              <button
+                type="button"
+                disabled={markingAll}
+                onClick={handleMarkAllRead}
+                className="min-h-[36px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                {markingAll ? '...' : lang === 'hi' ? 'सभी पढ़ें' : 'Mark All Read'}
+              </button>
+            ) : null}
+            <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setFilter('all')}
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                  filter === 'all' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                {lang === 'hi' ? 'सभी' : 'All'} ({notifications.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilter('unread')}
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold cursor-pointer ${
+                  filter === 'unread' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                {lang === 'hi' ? 'अपठित' : 'Unread'} ({unreadItems.length})
+              </button>
+            </div>
           </div>
         }
       />
+
+      {/* Push Notifications Opt-In Card */}
+      <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-bold text-amber-950">
+            {pushState === 'granted'
+              ? lang === 'hi'
+                ? 'रियल-टाइम पुश अलर्ट सक्रिय हैं'
+                : 'Push Alerts Active'
+              : lang === 'hi'
+                ? 'तुरंत अलर्ट चालू करें (Shift, Salary, Safety)'
+                : 'Enable Instant Alerts (Shift, Salary, Safety)'}
+          </p>
+          <p className="text-xs text-amber-900/90 mt-0.5">
+            {pushNote ||
+              (lang === 'hi'
+                ? 'हाजिरी, एडवांस स्वीकृति और ज़रूरी नोटिस के लिए फोन नोटिफिकेशन प्राप्त करें।'
+                : 'Receive instant device alerts for punches, approvals, salary slips, and urgent notices.')}
+          </p>
+        </div>
+        {pushState !== 'granted' ? (
+          <button
+            type="button"
+            onClick={handleEnablePush}
+            className="min-h-[40px] px-4 rounded-xl bg-[#0F1B2D] text-white text-xs font-semibold hover:bg-[#1B2D47] whitespace-nowrap cursor-pointer"
+          >
+            {lang === 'hi' ? 'अलर्ट चालू करें' : 'Enable Alerts'}
+          </button>
+        ) : (
+          <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-semibold">
+            <Check className="w-3.5 h-3.5" />
+            {lang === 'hi' ? 'चालू' : 'On'}
+          </span>
+        )}
+      </div>
 
       <div className="bg-white border border-slate-200/90 rounded-2xl divide-y divide-slate-100">
         {shown.length === 0 ? (
@@ -491,6 +584,28 @@ export function DocumentsView({
   const t = APP_TEXT[lang];
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    const payload = JSON.stringify({
+      org: 'SVR Engineering',
+      id: profile.employeeCode,
+      name: profile.fullName,
+      site: profile.siteId,
+      role: profile.designation,
+      blood: profile.bloodGroup,
+      joined: profile.joiningDate,
+    });
+    void QRCode.toDataURL(payload, { width: 220, margin: 1, color: { dark: '#0F1B2D', light: '#FFFFFF' } })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [profile.employeeCode, profile.fullName, profile.siteId, profile.designation, profile.bloodGroup, profile.joiningDate]);
 
   const handleDownloadId = () => {
     const svg = `
@@ -500,12 +615,13 @@ export function DocumentsView({
   <text x="40" y="54" fill="#FBBF24" font-family="Arial, sans-serif" font-size="24" font-weight="bold">SVR ENGINEERING</text>
   <text x="720" y="54" text-anchor="end" fill="#E2E8F0" font-family="Arial, sans-serif" font-size="16">DIGITAL LABOUR ID</text>
   <text x="40" y="150" fill="#FFFFFF" font-family="Arial, sans-serif" font-size="34" font-weight="bold">${profile.fullName}</text>
-  <text x="40" y="188" fill="#FBBF24" font-family="monospace" font-size="22">${profile.employeeCode}</text>
+  <text x="40" y="188" fill="#FBBF24" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="bold">${profile.employeeCode}</text>
   <text x="40" y="242" fill="#CBD5E1" font-family="Arial, sans-serif" font-size="18">Designation: ${profile.designation}</text>
   <text x="40" y="276" fill="#CBD5E1" font-family="Arial, sans-serif" font-size="18">Department : ${profile.department}</text>
   <text x="40" y="310" fill="#CBD5E1" font-family="Arial, sans-serif" font-size="18">Site       : ${profile.siteName}</text>
   <text x="40" y="344" fill="#CBD5E1" font-family="Arial, sans-serif" font-size="18">Joining    : ${profile.joiningDate}  |  Blood: ${profile.bloodGroup}</text>
   <text x="40" y="396" fill="#94A3B8" font-family="Arial, sans-serif" font-size="14">Emergency Contact: ${profile.emergencyContactPhone}</text>
+  ${qrDataUrl ? `<rect x="560" y="128" width="164" height="164" rx="16" fill="#FFFFFF"/><image href="${qrDataUrl}" x="572" y="140" width="140" height="140"/>` : ''}
 </svg>`.trim();
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -542,8 +658,8 @@ export function DocumentsView({
         title={t.documents}
         subtitle={
           lang === 'hi'
-            ? 'डिजिटल लेबर आईडी कार्ड, दस्तावेज स्थिति और सुधार अनुरोध'
-            : 'Digital Labour ID Card, verification status, and correction requests'
+            ? 'डिजिटल लेबर आईडी कार्ड (स्कैन योग्य QR कोड सहित), दस्तावेज स्थिति और सुधार अनुरोध'
+            : 'Digital Labour ID Card with scannable gate QR code, verification status & corrections'
         }
         action={
           <button
@@ -557,11 +673,11 @@ export function DocumentsView({
         }
       />
 
-      {/* Digital Labour ID Card */}
+      {/* Digital Labour ID Card with Real Scannable QR Code */}
       <div className="max-w-xl rounded-3xl overflow-hidden bg-[#0F1B2D] text-white border border-slate-800 shadow-lg">
         <div className="px-6 py-4 bg-[#1B2D47] flex items-center justify-between">
           <span className="text-sm font-bold tracking-wide text-amber-400">SVR ENGINEERING</span>
-          <span className="text-xs font-mono text-slate-300">DIGITAL LABOUR ID</span>
+          <span className="text-xs font-semibold tracking-wider text-slate-300">DIGITAL LABOUR ID</span>
         </div>
         <div className="p-6 flex flex-col sm:flex-row gap-5 items-start sm:items-center">
           <ImageWithFallback
@@ -571,36 +687,21 @@ export function DocumentsView({
           />
           <div className="min-w-0 flex-1 space-y-1">
             <h3 className="text-xl font-bold truncate">{profile.fullName}</h3>
-            <p className="text-sm font-mono text-amber-300">{profile.employeeCode}</p>
+            <p className="text-sm font-bold text-amber-300 tabular-nums">{profile.employeeCode}</p>
             <p className="text-xs text-slate-300">{profile.designation} · {profile.department}</p>
             <p className="text-xs text-slate-300">{profile.siteName}</p>
-            <p className="text-xs text-slate-400 font-mono pt-1">
+            <p className="text-xs text-slate-400 tabular-nums pt-1">
               Joined {profile.joiningDate} · Blood {profile.bloodGroup}
             </p>
           </div>
-          {/* Crisp geometric verification matrix SVG */}
-          <svg
-            viewBox="0 0 64 64"
-            className="w-16 h-16 shrink-0 bg-white rounded-xl p-1.5"
-            aria-label="Worker verification code"
-          >
-            <rect x="4" y="4" width="18" height="18" fill="#0F1B2D" />
-            <rect x="8" y="8" width="10" height="10" fill="#FFF" />
-            <rect x="11" y="11" width="4" height="4" fill="#0F1B2D" />
-            <rect x="42" y="4" width="18" height="18" fill="#0F1B2D" />
-            <rect x="46" y="8" width="10" height="10" fill="#FFF" />
-            <rect x="49" y="11" width="4" height="4" fill="#0F1B2D" />
-            <rect x="4" y="42" width="18" height="18" fill="#0F1B2D" />
-            <rect x="8" y="46" width="10" height="10" fill="#FFF" />
-            <rect x="11" y="49" width="4" height="4" fill="#0F1B2D" />
-            <rect x="28" y="8" width="6" height="6" fill="#0F1B2D" />
-            <rect x="28" y="20" width="8" height="8" fill="#0F1B2D" />
-            <rect x="42" y="28" width="6" height="10" fill="#0F1B2D" />
-            <rect x="28" y="34" width="6" height="6" fill="#0F1B2D" />
-            <rect x="34" y="44" width="10" height="6" fill="#0F1B2D" />
-            <rect x="50" y="44" width="10" height="14" fill="#0F1B2D" />
-            <rect x="28" y="52" width="12" height="8" fill="#0F1B2D" />
-          </svg>
+          {qrDataUrl ? (
+            <div className="bg-white rounded-2xl p-2 shrink-0 text-center shadow-sm">
+              <img src={qrDataUrl} alt="Scannable Gate QR Code" className="w-20 h-20 block" />
+              <span className="block text-[9px] font-bold text-[#0F1B2D] mt-0.5 tracking-wide">
+                GATE VERIFY
+              </span>
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -648,14 +749,20 @@ export function DocumentsView({
 export function HelpSupportView({
   lang,
   onToggleLang,
+  onSelectLang,
   onSubmitTechIssue,
   onLogout,
 }: {
   lang: Lang;
   onToggleLang: () => void;
+  onSelectLang?: (next: Lang) => void;
   onSubmitTechIssue: (reason: string) => Promise<void>;
   onLogout: () => Promise<void>;
 }) {
+  const chooseLang = (next: Lang) => {
+    if (onSelectLang) onSelectLang(next);
+    else if (next !== lang) onToggleLang();
+  };
   const t = APP_TEXT[lang];
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [issue, setIssue] = useState('');
@@ -684,15 +791,8 @@ export function HelpSupportView({
         }
       />
 
-      <div className="flex flex-wrap gap-3">
-        <button
-          type="button"
-          onClick={onToggleLang}
-          className="inline-flex items-center gap-2 min-h-[44px] px-4 rounded-xl bg-white border border-slate-200 text-sm font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
-        >
-          <Globe className="w-4 h-4 text-slate-600" />
-          <span>{lang === 'hi' ? 'Switch to English' : 'हिन्दी भाषा में बदलें'}</span>
-        </button>
+      <div className="flex flex-wrap items-center gap-3">
+        <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
         <button
           type="button"
           onClick={onLogout}

@@ -1,6 +1,6 @@
 export type Lang = 'hi' | 'en';
 
-export type AppFlavor = 'labour' | 'supervisor';
+export type AppFlavor = 'labour' | 'supervisor' | 'admin';
 
 export type PortalMode = 'labour' | 'supervisor' | 'admin';
 
@@ -18,26 +18,45 @@ export type ModuleId =
   | 'room'
   | 'site'
   | 'notifications'
+  | 'site_chat'
   | 'documents'
   | 'help';
 
 export type SupervisorModuleId =
+  | 'sup_sites'
   | 'sup_attendance'
+  | 'sup_cashbook'
   | 'sup_approvals'
   | 'sup_safety'
   | 'sup_crew'
   | 'sup_salary'
+  | 'sup_chat'
   | 'sup_admin';
 
 export type AdminModuleId =
   | 'admin_overview'
-  | 'admin_attendance'
-  | 'admin_approvals'
-  | 'admin_safety'
   | 'admin_crew'
-  | 'admin_salary'
   | 'admin_supervisors'
-  | 'admin_confidential';
+  | 'admin_hr'
+  | 'admin_sites'
+  | 'admin_attendance'
+  | 'admin_attendance_matrix'
+  | 'admin_salary'
+  | 'admin_bulk_payroll'
+  | 'admin_advance_money'
+  | 'admin_leaves'
+  | 'admin_safety'
+  | 'admin_complaints'
+  | 'admin_approvals'
+  | 'admin_notifications'
+  | 'admin_live_monitoring'
+  | 'admin_reports'
+  | 'admin_docs'
+  | 'admin_chat'
+  | 'admin_roles'
+  | 'admin_confidential'
+  | 'admin_sla_audit'
+  | 'admin_settings';
 
 export type RequestType =
   | 'advance'

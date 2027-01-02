@@ -40,6 +40,21 @@ function makeEmployeeCode(uid: string): string {
   return `SVR-2026-${suffix}`;
 }
 
+import { parseOnboardingMeta, stripOnboardingTag } from './onboardingApproval';
+
+export class OnboardingGateError extends Error {
+  status: 'pending' | 'rejected';
+  reason: string;
+  entry: SiteRosterEntry;
+
+  constructor(status: 'pending' | 'rejected', reason: string, entry: SiteRosterEntry) {
+    super(status === 'pending' ? 'PENDING_ADMIN_APPROVAL' : 'ONBOARDING_REJECTED');
+    this.status = status;
+    this.reason = reason;
+    this.entry = entry;
+  }
+}
+
 export async function ensureWorkerProfile(user: User): Promise<WorkerProfile> {
   const path = `workers/${user.uid}`;
   const ref = doc(db, 'workers', user.uid);
@@ -63,6 +78,17 @@ export async function ensureWorkerProfile(user: User): Promise<WorkerProfile> {
       }
     }
 
+    // Gate new worker activation if Supervisor submitted profile and Admin hasn't approved yet
+    if (roster) {
+      const meta = parseOnboardingMeta(roster.department);
+      if (meta.status === 'pending') {
+        throw new OnboardingGateError('pending', '', roster);
+      }
+      if (meta.status === 'rejected') {
+        throw new OnboardingGateError('rejected', meta.reason, roster);
+      }
+    }
+
     const rawName = (
       roster?.fullName ||
       user.displayName ||
@@ -79,7 +105,9 @@ export async function ensureWorkerProfile(user: User): Promise<WorkerProfile> {
       mobile: roster?.mobile || '+91 98765 43210',
       address: 'Block C, Worker Camp Sector 18, Gurugram',
       designation: roster?.designation || 'Senior Pipe Fitter',
-      department: roster?.department || 'Civil & Mechanical Fabrication',
+      department: roster?.department
+        ? stripOnboardingTag(roster.department)
+        : 'Civil & Mechanical Fabrication',
       siteId: roster?.siteId || 'site_sector18_plant',
       siteName: roster?.siteName || 'SVR Sector 18 Industrial Plant',
       supervisorName: roster?.supervisorName || 'Vikram Singh',
@@ -120,6 +148,9 @@ export async function ensureWorkerProfile(user: User): Promise<WorkerProfile> {
     const created = await getDoc(ref);
     return created.data() as WorkerProfile;
   } catch (error) {
+    if (error instanceof OnboardingGateError) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -367,7 +398,6 @@ export async function loadConfidentialForOwner(uid: string): Promise<Confidentia
 export async function seedStarterSiteData(profile: WorkerProfile): Promise<void> {
   if (profile.sampleSeeded) return;
   const uid = profile.ownerId;
-  const batch = writeBatch(db);
   const now = new Date();
   const fmt = (d: Date) => d.toISOString().slice(0, 10);
   const d0 = new Date(now);
@@ -457,131 +487,158 @@ export async function seedStarterSiteData(profile: WorkerProfile): Promise<void>
     },
   ];
 
-  seedAttendance.forEach(({ id, data }) => {
-    batch.set(doc(db, 'workers', uid, 'attendance', id), data);
-  });
-
-  batch.set(doc(db, 'workers', uid, 'salarySlips', 'seed_slip_2026_12'), {
-    ownerId: uid,
-    siteId: profile.siteId,
-    monthKey: '2026-12',
-    monthLabel: 'December 2026',
-    presentDays: 22,
-    halfDays: 1,
-    absentDays: 0,
-    totalWorkingHours: 202.5,
-    totalOtHours: 24,
-    baseSalary: 13500,
-    otAmount: 2400,
-    grossSalary: 15900,
-    advanceDeduction: 2000,
-    otherDeductions: 0,
-    netPayable: 13900,
-    paymentStatus: 'pending',
-    paymentDate: '2027-01-05',
-    paymentReference: 'PENDING-CYCLE',
-    createdAt: serverTimestamp(),
-  });
-
-  batch.set(doc(db, 'workers', uid, 'salarySlips', 'seed_slip_2026_11'), {
-    ownerId: uid,
-    siteId: profile.siteId,
-    monthKey: '2026-11',
-    monthLabel: 'November 2026',
-    presentDays: 25,
-    halfDays: 0,
-    absentDays: 1,
-    totalWorkingHours: 225,
-    totalOtHours: 32,
-    baseSalary: 15000,
-    otAmount: 3200,
-    grossSalary: 18200,
-    advanceDeduction: 3000,
-    otherDeductions: 200,
-    netPayable: 15000,
-    paymentStatus: 'paid',
-    paymentDate: '2026-12-05',
-    paymentReference: 'UTR6339812045',
-    createdAt: serverTimestamp(),
-  });
-
-  batch.set(doc(db, 'workers', uid, 'requests', 'seed_req_safety_01'), {
-    ownerId: uid,
-    siteId: profile.siteId,
-    workerName: profile.fullName,
-    teamId: profile.teamId,
-    requestType: 'safety_ppe',
-    title: 'Safety Helmet & Gloves',
-    category: 'safety_helmet',
-    reason: 'Old helmet chin-strap damaged during beam alignment.',
-    amount: 0,
-    quantity: 1,
-    targetDate: fmt(d0),
-    leaveDuration: 'none',
-    isEmergency: false,
-    slaHours: 24,
-    otpCode: '4829',
-    otpConfirmed: false,
-    attachmentName: '',
-    status: 'ready',
-    adminNote: 'Ready at Site Store Counter 2. Share OTP 4829 when collecting.',
-    expectedDate: fmt(d0),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
-  batch.set(doc(db, 'workers', uid, 'requests', 'seed_req_adv_01'), {
-    ownerId: uid,
-    siteId: profile.siteId,
-    workerName: profile.fullName,
-    teamId: profile.teamId,
-    requestType: 'advance',
-    title: 'Salary Advance',
-    category: 'family_expense',
-    reason: 'Monthly household rent and school fees.',
-    amount: 5000,
-    quantity: 1,
-    targetDate: fmt(d2),
-    leaveDuration: 'none',
-    isEmergency: false,
-    slaHours: 48,
-    otpCode: '',
-    otpConfirmed: false,
-    attachmentName: '',
-    status: 'approved',
-    adminNote: 'Approved by Site HR. Adjusted in monthly slip.',
-    expectedDate: fmt(d1),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
-  batch.set(doc(db, 'workers', uid, 'notifications', 'seed_notif_01'), {
-    ownerId: uid,
-    category: 'safety',
-    titleEn: 'Safety Helmet Ready (OTP 4829)',
-    titleHi: 'सेफ्टी हेलमेट तैयार है (OTP 4829)',
-    messageEn: 'Collect from Site Store Counter 2 and confirm using OTP 4829.',
-    messageHi: 'साइट स्टोर काउंटर 2 से लें और ऐप में OTP 4829 से पुष्टि करें।',
-    isRead: false,
-    dateLabel: fmt(d0),
-    createdAt: serverTimestamp(),
-  });
-
-  batch.set(doc(db, 'workers', uid, 'notifications', 'seed_notif_02'), {
-    ownerId: uid,
-    category: 'salary',
-    titleEn: 'OT Added: 2 Hours Today',
-    titleHi: 'आज का ओवरटाइम जुड़ा: 2 घंटे',
-    messageEn: 'Your supervisor recorded 2 hrs OT (₹200) for Sector 18 shift.',
-    messageHi: 'सुपरवाइजर ने आपकी आज की शिफ्ट में 2 घंटे OT (₹200) दर्ज किया।',
-    isRead: false,
-    dateLabel: fmt(d0),
-    createdAt: serverTimestamp(),
-  });
-
   const path = `workers/${uid}/seed`;
   try {
-    await batch.commit();
+    const writes: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [
+      ...seedAttendance.map(({ id, data }) => ({
+        ref: doc(db, 'workers', uid, 'attendance', id),
+        data: data as unknown as Record<string, unknown>,
+      })),
+      {
+        ref: doc(db, 'workers', uid, 'salarySlips', 'seed_slip_2026_12'),
+        data: {
+          ownerId: uid,
+          siteId: profile.siteId,
+          monthKey: '2026-12',
+          monthLabel: 'December 2026',
+          presentDays: 22,
+          halfDays: 1,
+          absentDays: 0,
+          totalWorkingHours: 202.5,
+          totalOtHours: 24,
+          baseSalary: 13500,
+          otAmount: 2400,
+          grossSalary: 15900,
+          advanceDeduction: 2000,
+          otherDeductions: 0,
+          netPayable: 13900,
+          paymentStatus: 'pending',
+          paymentDate: '2027-01-05',
+          paymentReference: 'PENDING-CYCLE',
+          createdAt: serverTimestamp(),
+        },
+      },
+      {
+        ref: doc(db, 'workers', uid, 'salarySlips', 'seed_slip_2026_11'),
+        data: {
+          ownerId: uid,
+          siteId: profile.siteId,
+          monthKey: '2026-11',
+          monthLabel: 'November 2026',
+          presentDays: 25,
+          halfDays: 0,
+          absentDays: 1,
+          totalWorkingHours: 225,
+          totalOtHours: 32,
+          baseSalary: 15000,
+          otAmount: 3200,
+          grossSalary: 18200,
+          advanceDeduction: 3000,
+          otherDeductions: 200,
+          netPayable: 15000,
+          paymentStatus: 'paid',
+          paymentDate: '2026-12-05',
+          paymentReference: 'UTR6339812045',
+          createdAt: serverTimestamp(),
+        },
+      },
+      {
+        ref: doc(db, 'workers', uid, 'requests', 'seed_req_safety_01'),
+        data: {
+          ownerId: uid,
+          siteId: profile.siteId,
+          workerName: profile.fullName,
+          teamId: profile.teamId,
+          requestType: 'safety_ppe',
+          title: 'Safety Helmet & Gloves',
+          category: 'safety_helmet',
+          reason: 'Old helmet chin-strap damaged during beam alignment.',
+          amount: 0,
+          quantity: 1,
+          targetDate: fmt(d0),
+          leaveDuration: 'none',
+          isEmergency: false,
+          slaHours: 24,
+          otpCode: '4829',
+          otpConfirmed: false,
+          attachmentName: '',
+          status: 'ready',
+          adminNote: 'Ready at Site Store Counter 2. Share OTP 4829 when collecting.',
+          expectedDate: fmt(d0),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+      },
+      {
+        ref: doc(db, 'workers', uid, 'requests', 'seed_req_adv_01'),
+        data: {
+          ownerId: uid,
+          siteId: profile.siteId,
+          workerName: profile.fullName,
+          teamId: profile.teamId,
+          requestType: 'advance',
+          title: 'Salary Advance',
+          category: 'family_expense',
+          reason: 'Monthly household rent and school fees.',
+          amount: 5000,
+          quantity: 1,
+          targetDate: fmt(d2),
+          leaveDuration: 'none',
+          isEmergency: false,
+          slaHours: 48,
+          otpCode: '',
+          otpConfirmed: false,
+          attachmentName: '',
+          status: 'approved',
+          adminNote: 'Approved by Site HR. Adjusted in monthly slip.',
+          expectedDate: fmt(d1),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+      },
+      {
+        ref: doc(db, 'workers', uid, 'notifications', 'seed_notif_01'),
+        data: {
+          ownerId: uid,
+          category: 'safety',
+          titleEn: 'Safety Helmet Ready (OTP 4829)',
+          titleHi: 'सेफ्टी हेलमेट तैयार है (OTP 4829)',
+          messageEn: 'Collect from Site Store Counter 2 and confirm using OTP 4829.',
+          messageHi: 'साइट स्टोर काउंटर 2 से लें और ऐप में OTP 4829 से पुष्टि करें।',
+          isRead: false,
+          dateLabel: fmt(d0),
+          createdAt: serverTimestamp(),
+        },
+      },
+      {
+        ref: doc(db, 'workers', uid, 'notifications', 'seed_notif_02'),
+        data: {
+          ownerId: uid,
+          category: 'salary',
+          titleEn: 'OT Added: 2 Hours Today',
+          titleHi: 'आज का ओवरटाइम जुड़ा: 2 घंटे',
+          messageEn: 'Your supervisor recorded 2 hrs OT (₹200) for Sector 18 shift.',
+          messageHi: 'सुपरवाइजर ने आपकी आज की शिफ्ट में 2 घंटे OT (₹200) दर्ज किया।',
+          isRead: false,
+          dateLabel: fmt(d0),
+          createdAt: serverTimestamp(),
+        },
+      },
+    ];
+
+    const checks = await Promise.all(writes.map((w) => getDoc(w.ref).catch(() => null)));
+    const safeBatch = writeBatch(db);
+    let pendingCount = 0;
+    writes.forEach((w, idx) => {
+      if (!checks[idx] || !checks[idx]!.exists()) {
+        safeBatch.set(w.ref, w.data);
+        pendingCount += 1;
+      }
+    });
+
+    if (pendingCount > 0) {
+      await safeBatch.commit();
+    }
     await updateDoc(doc(db, 'workers', uid), {
       sampleSeeded: true,
       updatedAt: serverTimestamp(),
@@ -751,6 +808,21 @@ export async function createConfidentialComplaint(input: {
     return code;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function escalateGeneralComplaint(
+  ownerId: string,
+  complaintId: string
+): Promise<void> {
+  const path = `workers/${ownerId}/complaints/${complaintId}`;
+  try {
+    await updateDoc(doc(db, 'workers', ownerId, 'complaints', complaintId), {
+      status: 'escalated',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

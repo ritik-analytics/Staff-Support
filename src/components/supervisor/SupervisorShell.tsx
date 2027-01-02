@@ -4,17 +4,21 @@ import {
   Building2,
   ClipboardCheck,
   Clock,
+  Folder,
   Globe,
   HardHat,
   LayoutGrid,
   LogOut,
   Menu,
+  MessageCircle,
   Receipt,
   ShieldAlert,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { APP_TEXT, getModuleLabel } from '../../lib/i18n';
+import { formatFriendlyError } from '../../lib/firebase';
 import {
   isAdminEmail,
   processWorkerRequest,
@@ -43,8 +47,14 @@ import type {
   WorkerProfile,
   WorkerRequest,
 } from '../../types';
-import { ToastNotice } from '../ui/Primitives';
+import { LanguageSwitcher, ToastNotice } from '../ui/Primitives';
+import { NetworkStatusBar } from '../ui/NetworkStatusBar';
+import { NoticeBoardBanner } from '../ui/NoticeBoardBanner';
+import { ThemeToggle } from '../ui/ThemeToggle';
+import { SiteChatView } from '../views/SiteChatView';
 import { SupervisorAttendanceView } from './SupervisorAttendanceView';
+import { SupervisorCashbookView } from './SupervisorCashbookView';
+import { SupervisorSitesView } from './SupervisorSitesView';
 import { SupervisorApprovalsView } from './SupervisorApprovalsView';
 import { SupervisorSafetyView } from './SupervisorSafetyView';
 import { SupervisorCrewView } from './SupervisorCrewView';
@@ -55,6 +65,7 @@ export function SupervisorShell({
   user,
   lang,
   onToggleLang,
+  onSelectLang,
   onLogout,
   onSwitchToAdminView,
   onSwitchToWorkerView,
@@ -62,10 +73,15 @@ export function SupervisorShell({
   user: User;
   lang: Lang;
   onToggleLang: () => void;
+  onSelectLang?: (next: Lang) => void;
   onLogout: () => Promise<void>;
   onSwitchToAdminView?: () => void;
   onSwitchToWorkerView?: () => void;
 }) {
+  const chooseLang = (next: Lang) => {
+    if (onSelectLang) onSelectLang(next);
+    else if (next !== lang) onToggleLang();
+  };
   const isAdmin = isAdminEmail(user.email);
   const t = APP_TEXT[lang];
 
@@ -123,7 +139,7 @@ export function SupervisorShell({
       onConfidential: setConfidentialComplaints,
       onError: (e) => {
         showNotice(
-          `${t.errorPrefix} ${e instanceof Error ? e.message.slice(0, 100) : 'Admin sync error'}`,
+          `${t.errorPrefix} ${formatFriendlyError(e, lang)}`,
           'error'
         );
       },
@@ -184,7 +200,7 @@ export function SupervisorShell({
       onTeamLeaves: setTeamLeaves,
       onError: (e) => {
         showNotice(
-          `${t.errorPrefix} ${e instanceof Error ? e.message.slice(0, 120) : 'Site sync error'}`,
+          `${t.errorPrefix} ${formatFriendlyError(e, lang)}`,
           'error'
         );
       },
@@ -197,7 +213,7 @@ export function SupervisorShell({
       showNotice(successMsg, 'success');
     } catch (e) {
       showNotice(
-        `${t.errorPrefix} ${e instanceof Error ? e.message.slice(0, 120) : 'Error'}`,
+        `${t.errorPrefix} ${formatFriendlyError(e, lang)}`,
         'error'
       );
       throw e;
@@ -220,13 +236,7 @@ export function SupervisorShell({
         <header className="w-full pt-safe bg-white border-b border-slate-200/90 sticky top-0 z-20">
           <div className="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
             <span className="text-base font-bold text-[#0F1B2D]">{t.supervisorBrand}</span>
-            <button
-              type="button"
-              onClick={onToggleLang}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 cursor-pointer"
-            >
-              {t.langLabel}
-            </button>
+            <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
           </div>
         </header>
 
@@ -286,19 +296,23 @@ export function SupervisorShell({
     icon: typeof Clock;
     badge?: number;
   }> = [
+    { id: 'sup_sites', icon: Folder },
+    { id: 'sup_crew', icon: Users },
     { id: 'sup_attendance', icon: Clock },
+    { id: 'sup_cashbook', icon: Wallet },
     { id: 'sup_approvals', icon: ClipboardCheck, badge: pendingApprovalsCount },
     { id: 'sup_safety', icon: HardHat, badge: pendingSafetyCount },
-    { id: 'sup_crew', icon: Users },
     { id: 'sup_salary', icon: Receipt },
+    { id: 'sup_chat', icon: MessageCircle },
     ...(isAdmin ? [{ id: 'sup_admin' as const, icon: ShieldAlert }] : []),
   ];
 
+  // Superlabor-style 4 primary tabs + More drawer trigger (5th tab)
   const bottomTabs: Array<{ id: SupervisorModuleId; icon: typeof Clock; badge?: number }> = [
-    { id: 'sup_attendance', icon: Clock },
-    { id: 'sup_approvals', icon: ClipboardCheck, badge: pendingApprovalsCount },
-    { id: 'sup_safety', icon: HardHat, badge: pendingSafetyCount },
+    { id: 'sup_sites', icon: Folder },
     { id: 'sup_crew', icon: Users },
+    { id: 'sup_attendance', icon: Clock },
+    { id: 'sup_cashbook', icon: Wallet },
   ];
 
   const navigate = (id: SupervisorModuleId) => {
@@ -309,6 +323,25 @@ export function SupervisorShell({
 
   const renderModule = () => {
     switch (activeModule) {
+      case 'sup_sites':
+        return (
+          <SupervisorSitesView
+            lang={lang}
+            activeSiteId={activeSiteId}
+            activeSiteName={activeSiteName}
+            workers={workers}
+            attendance={attendance}
+            onOpenSiteAttendance={() => navigate('sup_attendance')}
+          />
+        );
+      case 'sup_cashbook':
+        return (
+          <SupervisorCashbookView
+            lang={lang}
+            siteId={activeSiteId}
+            siteName={activeSiteName}
+          />
+        );
       case 'sup_attendance':
         return (
           <SupervisorAttendanceView
@@ -320,8 +353,8 @@ export function SupervisorShell({
               runAction(
                 () => punchWorkerAttendance(input),
                 lang === 'hi'
-                  ? `${input.worker.fullName} की हाजिरी सेव हो गई — Labour ऐप अपडेट हुआ।`
-                  : `Saved punch for ${input.worker.fullName} — synced live to SVR Labour.`
+                  ? `${input.worker.fullName} की हाजिरी सेव हो गई।`
+                  : `Saved attendance for ${input.worker.fullName}.`
               )
             }
           />
@@ -380,6 +413,7 @@ export function SupervisorShell({
             siteName={activeSiteName}
             supervisorName={supervisorDisplayName}
             supervisorEmail={user.email || ''}
+            isAdmin={isAdmin}
             workers={workers}
             roster={roster}
             onAddRosterWorker={(input) =>
@@ -420,6 +454,16 @@ export function SupervisorShell({
                   : 'Salary slip published live to worker SVR Labour app.'
               )
             }
+          />
+        );
+      case 'sup_chat':
+        return (
+          <SiteChatView
+            lang={lang}
+            siteId={activeSiteId}
+            siteName={activeSiteName}
+            senderName={supervisorDisplayName}
+            senderRole="supervisor"
           />
         );
       case 'sup_admin':
@@ -540,14 +584,12 @@ export function SupervisorShell({
             <span>{lang === 'hi' ? 'SVR Labour व्यू खोलें' : 'Switch to SVR Labour'}</span>
           </button>
         ) : null}
-        <button
-          type="button"
-          onClick={onToggleLang}
-          className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-2.5 text-sm font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-        >
-          <Globe className="w-4 h-4 text-slate-500" />
-          <span>{lang === 'hi' ? 'English' : 'हिन्दी'}</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <div className="flex-1 min-w-0">
+            <LanguageSwitcher lang={lang} onSelectLang={chooseLang} fullWidth />
+          </div>
+          <ThemeToggle compact />
+        </div>
         <button
           type="button"
           onClick={onLogout}
@@ -600,17 +642,17 @@ export function SupervisorShell({
             <span className="text-base font-semibold text-[#0F1B2D] truncate">
               {getModuleLabel(activeModule, lang)}
             </span>
-            <button
-              type="button"
-              onClick={onToggleLang}
-              className="min-h-[40px] px-3 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0"
-            >
-              {t.langLabel}
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <ThemeToggle compact />
+              <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
+            </div>
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10">
+        <NetworkStatusBar lang={lang} />
+
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10 space-y-5">
+          <NoticeBoardBanner lang={lang} role="supervisor" siteId={activeSiteId} />
           {renderModule()}
         </main>
       </div>
