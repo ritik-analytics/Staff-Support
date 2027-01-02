@@ -328,6 +328,45 @@ export async function adminUpdateWorkerAssignment(
   }
 }
 
+export async function adminSetWorkerActiveStatus(
+  worker: WorkerProfile,
+  nextActive: boolean,
+  reason?: string
+): Promise<void> {
+  const { encodeWorkerActiveDepartment } = await import('./onboardingApproval');
+  const nextDept = encodeWorkerActiveDepartment(worker.department, nextActive);
+  const path = `workers/${worker.ownerId}`;
+  try {
+    await updateDoc(doc(db, 'workers', worker.ownerId), {
+      department: cleanStr(nextDept, 80),
+      updatedAt: serverTimestamp(),
+    });
+    try {
+      const { setDoc } = await import('firebase/firestore');
+      const notifId = `status_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      await setDoc(doc(db, 'workers', worker.ownerId, 'notifications', notifId), {
+        ownerId: worker.ownerId,
+        category: 'general',
+        titleEn: nextActive ? 'Account Activated' : 'Account Marked Inactive',
+        titleHi: nextActive ? 'आपका खाता सक्रिय कर दिया गया' : 'आपका खाता निष्क्रिय (Inactive) किया गया',
+        messageEn: nextActive
+          ? 'Admin has activated your worker profile. You are active on site roster.'
+          : `Admin marked your profile inactive.${reason ? ` Note: ${reason}` : ''}`,
+        messageHi: nextActive
+          ? 'एडमिन ने आपकी प्रोफ़ाइल सक्रिय कर दी है।'
+          : `एडमिन ने आपकी प्रोफ़ाइल निष्क्रिय कर दी है।${reason ? ` कारण: ${reason}` : ''}`,
+        isRead: false,
+        dateLabel: new Date().toISOString().slice(0, 10),
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal notification write
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function sendLiveBroadcastToWorkers(
   workers: WorkerProfile[],
   input: {

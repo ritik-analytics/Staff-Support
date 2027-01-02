@@ -1,7 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Download, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react';
+import { Download, Eye, History, Lock, ShieldAlert, ShieldCheck, UserPlus } from 'lucide-react';
 import { downloadCsv } from '../../lib/adminService';
+import { loadEnterpriseV3State, logSupervisorHistory } from '../../lib/enterpriseV3Store';
+import { loadEvidencePreview } from '../../lib/evidenceStore';
+import { appendAuditLog, evaluateRequestSla, loadSlaConfig } from '../../lib/slaEngine';
 import type {
+  AttendanceRecord,
   ConfidentialComplaint,
   Lang,
   SupervisorAssignment,
@@ -16,6 +20,8 @@ export function AdminSupervisorsView({
   supervisors,
   workers,
   requests,
+  attendance = [],
+  availableSites = [],
   onSaveSupervisor,
 }: {
   lang: Lang;
@@ -23,6 +29,8 @@ export function AdminSupervisorsView({
   supervisors: SupervisorAssignment[];
   workers: WorkerProfile[];
   requests: WorkerRequest[];
+  attendance?: AttendanceRecord[];
+  availableSites?: Array<{ id: string; name: string }>;
   onSaveSupervisor: (input: {
     email: string;
     fullName: string;
@@ -36,27 +44,53 @@ export function AdminSupervisorsView({
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
-  const [siteId, setSiteId] = useState('site_sector18_plant');
-  const [siteName, setSiteName] = useState('SVR Sector 18 Industrial Plant');
+  const [siteId, setSiteId] = useState(availableSites[0]?.id || 'site_sector18_plant');
+  const [siteName, setSiteName] = useState(availableSites[0]?.name || 'SVR Sector 18 Industrial Plant');
   const [busy, setBusy] = useState(false);
+  const [historyTick, setHistoryTick] = useState(0);
+  const today = new Date().toISOString().slice(0, 10);
+  const slaConfig = loadSlaConfig();
+
+  const supHistory = useMemo(() => {
+    void historyTick;
+    return loadEnterpriseV3State().supervisorHistory;
+  }, [historyTick]);
 
   const siteStats = useMemo(() => {
     const crewCount = new Map<string, number>();
+    const presentCount = new Map<string, number>();
     const pendingCount = new Map<string, number>();
+    const overdueCount = new Map<string, number>();
+    const forwardedCount = new Map<string, number>();
+
     workers.forEach((w) => crewCount.set(w.siteId, (crewCount.get(w.siteId) || 0) + 1));
-    requests.forEach((r) => {
-      if (['pending', 'escalated'].includes(r.status)) {
-        const sId = r.siteId || workers.find((w) => w.ownerId === r.ownerId)?.siteId || '';
-        if (sId) pendingCount.set(sId, (pendingCount.get(sId) || 0) + 1);
+    attendance.forEach((a) => {
+      if (a.date === today && (a.status === 'present' || a.status === 'half_day')) {
+        const sId = a.siteId || workers.find((w) => w.ownerId === a.ownerId)?.siteId || '';
+        if (sId) presentCount.set(sId, (presentCount.get(sId) || 0) + 1);
       }
     });
-    return { crewCount, pendingCount };
-  }, [workers, requests]);
+    requests.forEach((r) => {
+      const sId = r.siteId || workers.find((w) => w.ownerId === r.ownerId)?.siteId || '';
+      if (!sId) return;
+      if (/\[FWD:(HR|ADMIN)\]/i.test(r.adminNote || '') || ['approved', 'resolved', 'confirmed'].includes(r.status)) {
+        forwardedCount.set(sId, (forwardedCount.get(sId) || 0) + 1);
+      }
+      if (['pending', 'escalated'].includes(r.status)) {
+        pendingCount.set(sId, (pendingCount.get(sId) || 0) + 1);
+        if (r.status === 'escalated' || evaluateRequestSla(r, slaConfig).isOverdue) {
+          overdueCount.set(sId, (overdueCount.get(sId) || 0) + 1);
+        }
+      }
+    });
+    return { crewCount, presentCount, pendingCount, overdueCount, forwardedCount };
+  }, [workers, attendance, requests, today, slaConfig]);
 
   const handleAssign = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     try {
+      const existing = supervisors.find((s) => s.email.toLowerCase() === email.trim().toLowerCase());
       await onSaveSupervisor({
         email,
         fullName,
@@ -66,6 +100,16 @@ export function AdminSupervisorsView({
         status: 'active',
         assignedBy: adminEmail,
       });
+      logSupervisorHistory({
+        supervisorEmail: email.trim().toLowerCase(),
+        supervisorName: fullName.trim(),
+        action: existing ? 'reassigned' : 'assigned',
+        fromSite: existing?.assignedSiteName,
+        toSite: siteName,
+        note: `Assigned to ${siteId}`,
+        actor: adminEmail,
+      });
+      setHistoryTick((n) => n + 1);
       setEmail('');
       setFullName('');
       setPhone('');
@@ -77,18 +121,28 @@ export function AdminSupervisorsView({
   return (
     <div className="space-y-6">
       <SectionHeader
-        title={lang === 'hi' ? 'सुपरवाइजर असाइनमेंट व एक्सेस कंट्रोल' : 'Supervisor Assignments & Access Control'}
+        title={lang === 'hi' ? 'सुपरवाइजर प्रबंधन व प्रदर्शन रिपोर्ट' : 'Supervisor Management & Performance'}
         subtitle={
           lang === 'hi'
-            ? 'केवल एडमिन सुपरवाइजर का ईमेल व Site ID असाइन या बंद कर सकता है — SVR Supervisor APK में तुरंत लागू होता है'
-            : 'Assign or revoke supervisor emails and Site IDs synced live to SVR Supervisor APK'
+            ? 'हर सुपरवाइजर का अलग लॉगिन, असाइन की गई साइट, हाजिरी मॉनिटरिंग, फॉरवर्डिंग इतिहास और सख्त डेटा आइसोलेशन'
+            : 'Dedicated supervisor logins, site assignments, live attendance monitoring, SLA performance & strict data isolation'
         }
       />
+
+      <div className="rounded-xl bg-sky-50 border border-sky-200 px-4 py-3 flex items-center gap-2.5 text-xs text-sky-900">
+        <Lock className="w-4 h-4 text-sky-700 shrink-0" />
+        <span>
+          <strong>{lang === 'hi' ? 'सख्त डेटा आइसोलेशन:' : 'Strict Data Isolation Enforced:'}</strong>{' '}
+          {lang === 'hi'
+            ? 'एक सुपरवाइजर दूसरे सुपरवाइजर की साइट या वर्कर का निजी डेटा नहीं देख सकता (Firestore RBAC नियम लागू)।'
+            : 'Each supervisor can ONLY view and act on their own assigned site and workers — cross-site reads are blocked by server Firestore rules.'}
+        </span>
+      </div>
 
       <form onSubmit={handleAssign} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
         <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
           <UserPlus className="w-4 h-4 text-amber-600" />
-          <span>{lang === 'hi' ? 'सुपरवाइजर जोड़ें / साइट बदलें' : 'Assign Supervisor Email to Site'}</span>
+          <span>{lang === 'hi' ? 'सुपरवाइजर जोड़ें / साइट बदलें' : 'Register / Assign Supervisor to Site'}</span>
         </h3>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
@@ -133,19 +187,32 @@ export function AdminSupervisorsView({
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              {lang === 'hi' ? 'Site ID *' : 'Assigned Site ID *'}
+              {lang === 'hi' ? 'साइट चुनें *' : 'Select Assigned Site *'}
             </label>
-            <input
-              type="text"
-              required
+            <select
               value={siteId}
-              onChange={(e) => setSiteId(e.target.value)}
-              className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm font-mono"
-            />
+              onChange={(e) => {
+                const id = e.target.value;
+                setSiteId(id);
+                const found = availableSites.find((s) => s.id === id);
+                if (found) setSiteName(found.name);
+              }}
+              className="w-full h-10 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold"
+            >
+              {availableSites.length > 0 ? (
+                availableSites.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.id})
+                  </option>
+                ))
+              ) : (
+                <option value="site_sector18_plant">SVR Sector 18 Industrial Plant</option>
+              )}
+            </select>
           </div>
           <div className="sm:col-span-2">
             <label className="block text-xs font-semibold text-slate-700 mb-1">
-              {lang === 'hi' ? 'साइट का नाम *' : 'Site Name *'}
+              {lang === 'hi' ? 'साइट का नाम *' : 'Site Display Name *'}
             </label>
             <input
               type="text"
@@ -167,11 +234,38 @@ export function AdminSupervisorsView({
       </form>
 
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-emerald-700" />
-          <h3 className="text-sm font-bold text-slate-900">
-            {lang === 'hi' ? 'नियुक्त सुपरवाइजर' : 'Assigned Supervisors'} ({supervisors.length})
-          </h3>
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-700" />
+            <h3 className="text-sm font-bold text-slate-900">
+              {lang === 'hi' ? 'नियुक्त सुपरवाइजर व प्रदर्शन' : 'Assigned Supervisors & Performance'} ({supervisors.length})
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              downloadCsv(
+                `svr-supervisor-performance-${today}.csv`,
+                ['Sup ID', 'Name', 'Email', 'Phone', 'Site', 'Crew', 'Present Today', 'Forwarded/Handled', 'Pending', 'Overdue', 'Status'],
+                supervisors.map((sup, idx) => [
+                  `SUP-${String(idx + 1).padStart(3, '0')}`,
+                  sup.fullName,
+                  sup.email,
+                  sup.phone || '',
+                  sup.assignedSiteName,
+                  siteStats.crewCount.get(sup.assignedSiteId) || 0,
+                  siteStats.presentCount.get(sup.assignedSiteId) || 0,
+                  siteStats.forwardedCount.get(sup.assignedSiteId) || 0,
+                  siteStats.pendingCount.get(sup.assignedSiteId) || 0,
+                  siteStats.overdueCount.get(sup.assignedSiteId) || 0,
+                  sup.status,
+                ])
+              )
+            }
+            className="h-8 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" /> CSV Report
+          </button>
         </div>
         {supervisors.length === 0 ? (
           <p className="p-5 text-sm text-slate-500">
@@ -182,33 +276,56 @@ export function AdminSupervisorsView({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
-                  <th className="py-3 px-4">{lang === 'hi' ? 'नाम व ईमेल' : 'Supervisor'}</th>
+                  <th className="py-3 px-4">ID / {lang === 'hi' ? 'नाम' : 'Supervisor'}</th>
                   <th className="py-3 px-4">{lang === 'hi' ? 'साइट' : 'Assigned Site'}</th>
-                  <th className="py-3 px-4 text-right">{lang === 'hi' ? 'लेबर / लंबित' : 'Crew / Pending'}</th>
-                  <th className="py-3 px-4">{lang === 'hi' ? 'स्थिति' : 'Status'}</th>
+                  <th className="py-3 px-3 text-right">{lang === 'hi' ? 'हाजिरी' : 'Present / Crew'}</th>
+                  <th className="py-3 px-3 text-right">{lang === 'hi' ? 'फॉरवर्ड / लंबित / SLA' : 'Fwd / Pend / Overdue'}</th>
+                  <th className="py-3 px-3 text-right">{lang === 'hi' ? 'स्कोर' : 'Score'}</th>
+                  <th className="py-3 px-3">{lang === 'hi' ? 'स्थिति' : 'Status'}</th>
                   <th className="py-3 px-4 text-right">{lang === 'hi' ? 'नियंत्रण' : 'Access'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {supervisors.map((sup) => {
+                {supervisors.map((sup, idx) => {
+                  const supCode = `SUP-${String(idx + 1).padStart(3, '0')}`;
                   const crew = siteStats.crewCount.get(sup.assignedSiteId) || 0;
+                  const present = siteStats.presentCount.get(sup.assignedSiteId) || 0;
+                  const fwd = siteStats.forwardedCount.get(sup.assignedSiteId) || 0;
                   const pend = siteStats.pendingCount.get(sup.assignedSiteId) || 0;
+                  const overdue = siteStats.overdueCount.get(sup.assignedSiteId) || 0;
+                  const totalReqs = fwd + pend;
+                  const score = totalReqs > 0 ? Math.max(0, Math.round(((totalReqs - overdue) / totalReqs) * 100)) : 100;
                   return (
                     <tr key={sup.id} className="hover:bg-slate-50/70">
                       <td className="py-3 px-4">
-                        <p className="font-semibold text-slate-900">{sup.fullName}</p>
+                        <p className="font-semibold text-slate-900">
+                          <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 mr-1.5">
+                            {supCode}
+                          </span>
+                          {sup.fullName}
+                        </p>
                         <p className="text-xs font-mono text-slate-500">
                           {sup.email} {sup.phone ? `· ${sup.phone}` : ''}
                         </p>
                       </td>
                       <td className="py-3 px-4">
-                        <p className="text-xs font-mono text-slate-900">{sup.assignedSiteId}</p>
-                        <p className="text-xs text-slate-500">{sup.assignedSiteName}</p>
+                        <p className="text-xs font-semibold text-slate-900">{sup.assignedSiteName}</p>
+                        <p className="text-[11px] font-mono text-slate-500">{sup.assignedSiteId}</p>
                       </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-xs text-slate-800">
-                        {crew} · {pend} pending
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs text-slate-800">
+                        <span className="text-emerald-700 font-bold">{present}</span> / {crew}
                       </td>
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-xs">
+                        <span className="text-emerald-700">{fwd}</span> /{' '}
+                        <span className="text-amber-700">{pend}</span> /{' '}
+                        <span className={overdue > 0 ? 'text-red-700 font-bold' : 'text-slate-400'}>{overdue}</span>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono text-xs font-bold">
+                        <span className={score >= 85 ? 'text-emerald-700' : score >= 60 ? 'text-amber-700' : 'text-red-700'}>
+                          {score}%
+                        </span>
+                      </td>
+                      <td className="py-3 px-3">
                         <StatusText
                           status={sup.status === 'active' ? 'approved' : 'rejected'}
                           lang={lang}
@@ -217,23 +334,33 @@ export function AdminSupervisorsView({
                       <td className="py-3 px-4 text-right">
                         <button
                           type="button"
-                          onClick={() =>
-                            onSaveSupervisor({
+                          onClick={async () => {
+                            const nextStatus = sup.status === 'active' ? 'revoked' : 'active';
+                            await onSaveSupervisor({
                               email: sup.email,
                               fullName: sup.fullName,
                               phone: sup.phone,
                               assignedSiteId: sup.assignedSiteId,
                               assignedSiteName: sup.assignedSiteName,
-                              status: sup.status === 'active' ? 'revoked' : 'active',
+                              status: nextStatus,
                               assignedBy: adminEmail,
-                            })
-                          }
+                            });
+                            logSupervisorHistory({
+                              supervisorEmail: sup.email,
+                              supervisorName: sup.fullName,
+                              action: nextStatus === 'active' ? 'activated' : 'deactivated',
+                              toSite: sup.assignedSiteName,
+                              note: `Account ${nextStatus}`,
+                              actor: adminEmail,
+                            });
+                            setHistoryTick((n) => n + 1);
+                          }}
                           className="min-h-[36px] px-3 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
                         >
                           {sup.status === 'active'
                             ? lang === 'hi'
                               ? 'एक्सेस रोकें'
-                              : 'Revoke'
+                              : 'Deactivate'
                             : lang === 'hi'
                               ? 'सक्रिय करें'
                               : 'Activate'}
@@ -247,6 +374,26 @@ export function AdminSupervisorsView({
           </div>
         )}
       </div>
+
+      {supHistory.length > 0 ? (
+        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+          <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <History className="w-4 h-4 text-slate-600" />
+            <span>{lang === 'hi' ? 'सुपरवाइजर बदलाव व फॉरवर्डिंग इतिहास' : 'Supervisor Assignment History'}</span>
+          </h3>
+          <ul className="divide-y divide-slate-100 text-xs max-h-48 overflow-y-auto">
+            {supHistory.slice(0, 15).map((h) => (
+              <li key={h.id} className="py-2 flex flex-wrap justify-between gap-2">
+                <span>
+                  <strong className="uppercase font-mono text-amber-800 mr-1.5">[{h.action}]</strong>
+                  {h.supervisorName} ({h.supervisorEmail}) → {h.toSite || '—'} · by {h.actor}
+                </span>
+                <span className="font-mono text-slate-400">{new Date(h.timestamp).toLocaleString('en-IN')}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <AdminHrAndGeofenceSection lang={lang} />
     </div>
@@ -483,6 +630,7 @@ export function AdminConfidentialVaultView({
 }) {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [filter, setFilter] = useState<'open' | 'resolved' | 'all'>('open');
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
 
   const filtered = useMemo(() => {
     if (filter === 'open') return confidentialComplaints.filter((c) => c.status !== 'resolved');
@@ -490,19 +638,42 @@ export function AdminConfidentialVaultView({
     return confidentialComplaints;
   }, [confidentialComplaints, filter]);
 
+  const toggleRevealEvidence = (c: ConfidentialComplaint) => {
+    const next = !revealedIds[c.id];
+    setRevealedIds((p) => ({ ...p, [c.id]: next }));
+    if (next) {
+      appendAuditLog({
+        actor: 'Authorized Officer',
+        role: 'admin',
+        action: 'CONFIDENTIAL_VAULT_ACCESS',
+        entityType: 'complaint',
+        entityId: c.trackingCode,
+        details: `Opened confidential case details & evidence (${c.category})`,
+      });
+    }
+  };
+
   return (
     <div className="space-y-5">
       <SectionHeader
         title={lang === 'hi' ? 'अधिकृत अधिकारी गोपनीय वॉल्ट (HR / Admin)' : 'Authorized Officer Confidential Vault (HR / Admin)'}
         subtitle={
           lang === 'hi'
-            ? 'ये शिकायतें सभी सुपरवाइजरों से 100% गुप्त रखी जाती हैं — केवल अधिकृत HR / Admin देख व हल कर सकते हैं'
-            : 'Strictly isolated from all Supervisors — visible and actionable only by Authorized HR / Admin'
+            ? 'ये शिकायतें सभी सुपरवाइजरों से 100% गुप्त रखी जाती हैं — हर एक्सेस का ऑडिट लॉग दर्ज होता है'
+            : 'Strictly isolated from all Supervisors — every access and update is audit logged'
         }
         action={
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              appendAuditLog({
+                actor: 'Authorized Officer',
+                role: 'admin',
+                action: 'CONFIDENTIAL_REGISTER_EXPORT',
+                entityType: 'complaint',
+                entityId: 'register',
+                details: `Exported ${confidentialComplaints.length} confidential case metadata rows`,
+              });
               downloadCsv(
                 `svr-confidential-register-${new Date().toISOString().slice(0, 10)}.csv`,
                 ['Tracking Code', 'Category', 'Status', 'Retaliation Protection', 'Evidence Type', 'Evidence Name', 'Officer Note', 'Description'],
@@ -516,8 +687,8 @@ export function AdminConfidentialVaultView({
                   c.officerNote,
                   c.description,
                 ])
-              )
-            }
+              );
+            }}
             className="min-h-[38px] px-3.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
@@ -565,65 +736,115 @@ export function AdminConfidentialVaultView({
         </div>
       ) : (
         <div className="space-y-3">
-          {filtered.map((c) => (
-            <div key={c.id} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="text-xs font-mono text-red-700 font-semibold flex items-center gap-1.5">
-                    <ShieldAlert className="w-3.5 h-3.5" />
-                    <span>
-                      {c.trackingCode} · {c.category.replaceAll('_', ' ')}
-                      {c.retaliationProtectionRequested ? ' · RETALIATION PROTECTION' : ''}
-                    </span>
-                  </p>
-                  <p className="text-sm text-slate-800 mt-1.5 leading-relaxed">{c.description}</p>
-                  {c.evidenceName ? (
-                    <p className="text-xs text-slate-500 font-mono mt-1">
-                      Evidence: {c.evidenceType} ({c.evidenceName})
+          {filtered.map((c) => {
+            const revealed = Boolean(revealedIds[c.id]);
+            const preview = revealed && c.evidenceName ? loadEvidencePreview(c.evidenceName) : '';
+            return (
+              <div key={c.id} className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-mono text-red-700 font-semibold flex items-center gap-1.5">
+                      <ShieldAlert className="w-3.5 h-3.5" />
+                      <span>
+                        {c.trackingCode} · {c.category.replaceAll('_', ' ')}
+                        {c.retaliationProtectionRequested ? ' · RETALIATION PROTECTION' : ''}
+                      </span>
                     </p>
-                  ) : null}
+                    {revealed ? (
+                      <>
+                        <p className="text-sm text-slate-800 mt-1.5 leading-relaxed">{c.description}</p>
+                        {c.evidenceName ? (
+                          <p className="text-xs text-slate-500 font-mono mt-1">
+                            Evidence: {c.evidenceType} ({c.evidenceName})
+                          </p>
+                        ) : null}
+                        {preview ? (
+                          <img
+                            src={preview}
+                            alt={c.evidenceName}
+                            className="mt-2 w-28 h-28 object-cover rounded-xl border border-slate-200"
+                          />
+                        ) : null}
+                      </>
+                    ) : (
+                      <p className="text-xs text-slate-500 mt-1.5 italic">
+                        {lang === 'hi'
+                          ? 'विवरण सुरक्षित रूप से छिपा है — देखने पर ऑडिट लॉग दर्ज होगा।'
+                          : 'Case details masked for privacy — viewing logs an entry in the Audit Trail.'}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex flex-col items-end gap-1.5">
+                    <StatusText status={c.status} lang={lang} />
+                    <button
+                      type="button"
+                      onClick={() => toggleRevealEvidence(c)}
+                      className="h-7 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Eye className="w-3 h-3" />
+                      <span>{revealed ? (lang === 'hi' ? 'छिपाएं' : 'Mask') : lang === 'hi' ? 'विवरण देखें (Logged)' : 'Reveal (Audit Logged)'}</span>
+                    </button>
+                  </div>
                 </div>
-                <StatusText status={c.status} lang={lang} />
-              </div>
 
-              <input
-                type="text"
-                value={notes[c.id] ?? c.officerNote}
-                onChange={(e) => setNotes((p) => ({ ...p, [c.id]: e.target.value }))}
-                placeholder={lang === 'hi' ? 'अधिकारी जांच नोट लिखें...' : 'Enter officer review / action note...'}
-                className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm"
-              />
+                <input
+                  type="text"
+                  value={notes[c.id] ?? c.officerNote}
+                  onChange={(e) => setNotes((p) => ({ ...p, [c.id]: e.target.value }))}
+                  placeholder={lang === 'hi' ? 'अधिकारी जांच नोट लिखें...' : 'Enter officer review / resolution note...'}
+                  className="w-full h-10 rounded-xl border border-slate-200 px-3 text-sm"
+                />
 
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateConfidential(
-                      c.id,
-                      'under_independent_review',
-                      notes[c.id] || 'Independent officer review initiated.'
-                    )
-                  }
-                  className="min-h-[38px] px-3.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
-                >
-                  {lang === 'hi' ? 'स्वतंत्र जांच शुरू करें' : 'Mark Under Review'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateConfidential(
-                      c.id,
-                      'resolved',
-                      notes[c.id] || 'Resolved by Authorized Company Officer.'
-                    )
-                  }
-                  className="min-h-[38px] px-4 rounded-xl bg-[#0F1B2D] text-white text-xs font-semibold hover:bg-[#1B2D47] cursor-pointer"
-                >
-                  {lang === 'hi' ? 'हल चिह्नित करें' : 'Mark Resolved'}
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const note = notes[c.id] || 'Independent officer review initiated.';
+                      appendAuditLog({
+                        actor: 'Authorized Officer',
+                        role: 'admin',
+                        action: 'CONFIDENTIAL_UNDER_REVIEW',
+                        entityType: 'complaint',
+                        entityId: c.trackingCode,
+                        details: note,
+                      });
+                      void onUpdateConfidential(c.id, 'under_independent_review', note);
+                    }}
+                    className="min-h-[38px] px-3.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                  >
+                    {lang === 'hi' ? 'स्वतंत्र जांच शुरू करें' : 'Mark Under Review'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        !window.confirm(
+                          lang === 'hi'
+                            ? 'क्या आप इस गोपनीय केस को हल (Closed) चिह्नित करना चाहते हैं?'
+                            : `Confirm closing confidential case ${c.trackingCode}?`
+                        )
+                      ) {
+                        return;
+                      }
+                      const note = notes[c.id] || 'Resolved & closed by Authorized Company Officer.';
+                      appendAuditLog({
+                        actor: 'Authorized Officer',
+                        role: 'admin',
+                        action: 'CONFIDENTIAL_CASE_CLOSED',
+                        entityType: 'complaint',
+                        entityId: c.trackingCode,
+                        details: note,
+                      });
+                      void onUpdateConfidential(c.id, 'resolved', note);
+                    }}
+                    className="min-h-[38px] px-4 rounded-xl bg-[#0F1B2D] text-white text-xs font-semibold hover:bg-[#1B2D47] cursor-pointer"
+                  >
+                    {lang === 'hi' ? 'केस बंद करें (Confirm)' : 'Confirm Close Case'}
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

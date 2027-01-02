@@ -1,29 +1,38 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  Banknote,
+  Bell,
   Building2,
-  ClipboardCheck,
-  Clock,
+  CalendarCheck,
+  CalendarOff,
+  ChevronRight,
   Download,
-  Globe,
+  FileBarChart2,
+  FileText,
+  GitPullRequest,
   HardHat,
-  History,
-  LayoutDashboard,
   LayoutGrid,
   LogOut,
+  MapPin,
   Menu,
-  MessageCircle,
-  Receipt,
+  MessageSquareWarning,
+  Plus,
+  Search,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   UserCheck,
+  UserCog,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { APP_TEXT, getModuleLabel } from '../../lib/i18n';
 import { formatFriendlyError } from '../../lib/firebase';
 import { isPendingOnboarding } from '../../lib/onboardingApproval';
 import {
+  adminSetWorkerActiveStatus,
   adminUpdateWorkerAssignment,
   downloadCsv,
   subscribeAllSitesWorkspace,
@@ -62,8 +71,24 @@ import { SupervisorSafetyView } from '../supervisor/SupervisorSafetyView';
 import { SupervisorSalaryView } from '../supervisor/SupervisorSalaryView';
 import { AdminOverviewView } from './AdminOverviewView';
 import { AdminCrewView } from './AdminCrewView';
+import { AdminAttendanceMatrixView } from './AdminAttendanceMatrixView';
+import { AdminBulkPayrollView } from './AdminBulkPayrollView';
+import { AdminSitesView } from './AdminSitesView';
+import { AdminDocsVaultView } from './AdminDocsVaultView';
+import { AdminRolesView } from './AdminRolesView';
+import {
+  AdminAdvanceMoneyView,
+  AdminComplaintsHubView,
+  AdminHrManagementView,
+  AdminLeaveManagementView,
+  AdminLiveMonitoringView,
+  AdminNotificationsView,
+  AdminReportsView,
+  AdminSystemSettingsView,
+} from './AdminExtraModules';
 import { AdminConfidentialVaultView, AdminSupervisorsView } from './AdminGovernanceViews';
 import { AdminSlaAndAuditView } from './AdminSlaAndAuditView';
+import { AdminPpeInventoryPanel } from './AdminV3Enhancements';
 
 export function AdminShell({
   user,
@@ -94,6 +119,11 @@ export function AdminShell({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ text: string; tone: 'success' | 'error' } | null>(null);
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [addLabourTick, setAddLabourTick] = useState(0);
+  const [attendanceSubTab, setAttendanceSubTab] = useState<'matrix' | 'daily'>('matrix');
+  const [payrollSubTab, setPayrollSubTab] = useState<'bulk' | 'single'>('bulk');
+  const [safetySubTab, setSafetySubTab] = useState<'requests' | 'inventory'>('requests');
 
   const [workers, setWorkers] = useState<WorkerProfile[]>([]);
   const [roster, setRoster] = useState<SiteRosterEntry[]>([]);
@@ -372,46 +402,87 @@ export function AdminShell({
     (c) => c.status !== 'resolved'
   ).length;
 
+  const pendingAdvanceCount = scopedRequests.filter(
+    (r) =>
+      (r.requestType === 'advance' || r.requestType === 'urgent_money') &&
+      ['pending', 'escalated'].includes(r.status)
+  ).length;
+  const pendingLeaveCount = scopedRequests.filter(
+    (r) => r.requestType === 'leave' && ['pending', 'escalated'].includes(r.status)
+  ).length;
+  const openComplaintsTotal =
+    scopedComplaints.filter((c) => c.status !== 'resolved').length + openConfidentialCount;
+
   const navGroups: Array<{
     titleEn: string;
     titleHi: string;
-    items: Array<{ id: AdminModuleId; icon: typeof LayoutDashboard; badge?: number }>;
+    items: Array<{ id: AdminModuleId; icon: typeof LayoutGrid; badge?: number }>;
   }> = [
     {
-      titleEn: 'Command & Operations',
-      titleHi: 'कमांड व संचालन',
-      items: [
-        { id: 'admin_overview', icon: LayoutDashboard },
-        { id: 'admin_attendance', icon: Clock },
-        { id: 'admin_approvals', icon: ClipboardCheck, badge: pendingApprovalsCount },
-        { id: 'admin_safety', icon: HardHat, badge: pendingSafetyCount },
-      ],
+      titleEn: 'Overview',
+      titleHi: 'ओवरव्यू',
+      items: [{ id: 'admin_overview', icon: LayoutGrid }],
     },
     {
-      titleEn: 'Workforce & Payroll',
-      titleHi: 'लेबर व सैलरी',
+      titleEn: 'People',
+      titleHi: 'लोग व स्टाफ',
       items: [
         { id: 'admin_crew', icon: Users, badge: roster.filter(isPendingOnboarding).length },
-        { id: 'admin_salary', icon: Receipt },
-        { id: 'admin_chat', icon: MessageCircle },
+        { id: 'admin_supervisors', icon: HardHat },
+        { id: 'admin_hr', icon: UserCog },
       ],
     },
     {
-      titleEn: 'Governance & Officer Vault',
-      titleHi: 'सुपरवाइजर व गोपनीय',
+      titleEn: 'Operations',
+      titleHi: 'संचालन',
       items: [
-        { id: 'admin_supervisors', icon: ShieldCheck },
-        { id: 'admin_confidential', icon: ShieldAlert, badge: openConfidentialCount },
-        { id: 'admin_sla_audit', icon: History },
+        { id: 'admin_sites', icon: Building2 },
+        { id: 'admin_attendance_matrix', icon: CalendarCheck },
+        { id: 'admin_leaves', icon: CalendarOff, badge: pendingLeaveCount },
       ],
     },
-  ];
-
-  const bottomTabs: Array<{ id: AdminModuleId; icon: typeof LayoutDashboard; badge?: number }> = [
-    { id: 'admin_overview', icon: LayoutDashboard },
-    { id: 'admin_attendance', icon: Clock },
-    { id: 'admin_approvals', icon: ClipboardCheck, badge: pendingApprovalsCount },
-    { id: 'admin_safety', icon: HardHat, badge: pendingSafetyCount },
+    {
+      titleEn: 'Finance',
+      titleHi: 'वित्त व पेरोल',
+      items: [
+        { id: 'admin_bulk_payroll', icon: Wallet },
+        { id: 'admin_advance_money', icon: Banknote, badge: pendingAdvanceCount },
+      ],
+    },
+    {
+      titleEn: 'Safety',
+      titleHi: 'सुरक्षा व शिकायतें',
+      items: [
+        { id: 'admin_safety', icon: ShieldCheck, badge: pendingSafetyCount },
+        { id: 'admin_complaints', icon: MessageSquareWarning, badge: openComplaintsTotal },
+      ],
+    },
+    {
+      titleEn: 'Workflow',
+      titleHi: 'स्वीकृति व सूचनाएं',
+      items: [
+        { id: 'admin_approvals', icon: GitPullRequest, badge: pendingApprovalsCount },
+        { id: 'admin_notifications', icon: Bell },
+      ],
+    },
+    {
+      titleEn: 'Monitoring',
+      titleHi: 'मॉनिटरिंग',
+      items: [{ id: 'admin_live_monitoring', icon: MapPin }],
+    },
+    {
+      titleEn: 'Insights',
+      titleHi: 'रिपोर्ट्स',
+      items: [{ id: 'admin_reports', icon: FileBarChart2 }],
+    },
+    {
+      titleEn: 'Governance',
+      titleHi: 'गवर्नेंस व सेटिंग्स',
+      items: [
+        { id: 'admin_sla_audit', icon: FileText },
+        { id: 'admin_settings', icon: Settings },
+      ],
+    },
   ];
 
   const navigate = (id: AdminModuleId) => {
@@ -440,6 +511,10 @@ export function AdminShell({
             selectedSiteId={selectedSiteId}
             onSelectSite={setSelectedSiteId}
             onNavigate={navigate}
+            onOpenAddLabour={() => {
+              navigate('admin_crew');
+              setAddLabourTick((n) => n + 1);
+            }}
             workers={scopedWorkers}
             roster={scopedRoster}
             attendance={scopedAttendance}
@@ -447,23 +522,243 @@ export function AdminShell({
             complaints={scopedComplaints}
             supervisors={supervisors}
             confidentialComplaints={confidentialComplaints}
+            salarySlips={scopedSalarySlips}
           />
         );
+      case 'admin_attendance_matrix':
       case 'admin_attendance':
         return (
-          <SupervisorAttendanceView
+          <div className="space-y-4">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-xs no-print">
+              <button
+                type="button"
+                onClick={() => setAttendanceSubTab('matrix')}
+                className={`px-4 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                  attendanceSubTab === 'matrix'
+                    ? 'bg-[#0F1B2D] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {lang === 'hi' ? 'मासिक हाजिरी शीट' : 'Monthly Sheet'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAttendanceSubTab('daily')}
+                className={`px-4 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                  attendanceSubTab === 'daily'
+                    ? 'bg-[#0F1B2D] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {lang === 'hi' ? 'दैनिक हाजिरी व पंच' : 'Daily Attendance'}
+              </button>
+            </div>
+            {attendanceSubTab === 'matrix' ? (
+              <AdminAttendanceMatrixView
+                lang={lang}
+                workers={scopedWorkers}
+                attendance={scopedAttendance}
+                supervisorName={user.displayName || 'SVR Admin'}
+                onPunchAttendance={(input) =>
+                  runAction(
+                    () =>
+                      punchWorkerAttendance({
+                        worker: input.worker,
+                        date: input.date,
+                        status: input.status,
+                        punchIn: input.punchIn,
+                        punchOut: input.punchOut,
+                        dutyHours: input.dutyHours,
+                        otHours: input.otHours,
+                        supervisorName: input.punchedBy,
+                      }),
+                    lang === 'hi'
+                      ? `${input.worker.fullName} की हाजिरी अपडेट हो गई।`
+                      : `Saved ${input.status.toUpperCase()} for ${input.worker.fullName}.`
+                  )
+                }
+              />
+            ) : (
+              <SupervisorAttendanceView
+                lang={lang}
+                supervisorName={user.displayName || 'SVR Admin'}
+                workers={scopedWorkers}
+                attendance={scopedAttendance}
+                onPunchAttendance={(input) =>
+                  runAction(
+                    () => punchWorkerAttendance(input),
+                    lang === 'hi'
+                      ? `${input.worker.fullName} की हाजिरी अपडेट हो गई।`
+                      : `Saved punch for ${input.worker.fullName}.`
+                  )
+                }
+              />
+            )}
+          </div>
+        );
+      case 'admin_hr':
+        return (
+          <AdminHrManagementView
             lang={lang}
-            supervisorName={user.displayName || 'SVR Admin'}
+            primaryAdminEmail={user.email || 'rk9407910@gmail.com'}
+            availableSites={availableSites}
             workers={scopedWorkers}
-            attendance={scopedAttendance}
-            onPunchAttendance={(input) =>
+            roster={scopedRoster}
+            requests={scopedRequests}
+            complaints={scopedComplaints}
+            onTransferWorker={(worker, targetSiteId, targetSiteName) =>
               runAction(
-                () => punchWorkerAttendance(input),
+                () =>
+                  adminUpdateWorkerAssignment(worker.ownerId, {
+                    siteId: targetSiteId,
+                    siteName: targetSiteName,
+                    supervisorName: worker.supervisorName,
+                    supervisorPhone: worker.supervisorPhone,
+                    designation: worker.designation,
+                    dailyWage: worker.dailyWage,
+                    otRatePerHour: worker.otRatePerHour,
+                    roomNumber: worker.roomNumber,
+                    teamId: worker.teamId,
+                    leaveBalance: worker.leaveBalance,
+                  }),
                 lang === 'hi'
-                  ? `${input.worker.fullName} की हाजिरी अपडेट हो गई — Labour ऐप में लाइव दिखेगी।`
-                  : `Saved punch for ${input.worker.fullName} — synced live to SVR Labour.`
+                  ? `${worker.fullName} को ${targetSiteName} पर ट्रांसफर किया गया।`
+                  : `${worker.fullName} transferred live to ${targetSiteName}.`
               )
             }
+            onToggleWorkerActive={(worker, nextActive, reason) =>
+              runAction(
+                () => adminSetWorkerActiveStatus(worker, nextActive, reason),
+                nextActive
+                  ? `${worker.fullName} marked Active.`
+                  : `${worker.fullName} marked Inactive / Exited.`
+              )
+            }
+          />
+        );
+      case 'admin_advance_money':
+        return (
+          <AdminAdvanceMoneyView
+            lang={lang}
+            workers={scopedWorkers}
+            requests={scopedRequests}
+            onProcessRequest={(input) =>
+              runAction(
+                () =>
+                  processWorkerRequest({
+                    worker: input.worker,
+                    request: input.request,
+                    nextStatus: input.nextStatus,
+                    adminNote: input.adminNote,
+                  }),
+                lang === 'hi'
+                  ? 'एडवांस/इमरजेंसी अनुरोध अपडेट हुआ।'
+                  : `Request marked ${input.nextStatus}.`
+              )
+            }
+          />
+        );
+      case 'admin_leaves':
+        return (
+          <AdminLeaveManagementView
+            lang={lang}
+            workers={scopedWorkers}
+            requests={scopedRequests}
+            teamLeaves={scopedTeamLeaves}
+            onProcessRequest={(input) =>
+              runAction(
+                () =>
+                  processWorkerRequest({
+                    worker: input.worker,
+                    request: input.request,
+                    nextStatus: input.nextStatus,
+                    adminNote: input.adminNote,
+                  }),
+                lang === 'hi'
+                  ? 'छुट्टी अनुरोध अपडेट हुआ।'
+                  : `Leave marked ${input.nextStatus}.`
+              )
+            }
+          />
+        );
+      case 'admin_complaints':
+        return (
+          <AdminComplaintsHubView
+            lang={lang}
+            workers={scopedWorkers}
+            complaints={scopedComplaints}
+            confidentialComplaints={confidentialComplaints}
+            onResolveComplaint={(input) =>
+              runAction(
+                () =>
+                  resolveWorkerComplaint({
+                    ...input,
+                    siteId:
+                      input.complaint.siteId ||
+                      workerSiteMap.get(input.complaint.ownerId) ||
+                      'site_sector18_plant',
+                  }),
+                lang === 'hi' ? 'शिकायत अपडेट हो गई।' : 'Complaint updated.'
+              )
+            }
+            onUpdateConfidential={(id, status, officerNote) =>
+              runAction(
+                () => updateConfidentialStatus(id, status, officerNote),
+                lang === 'hi' ? 'गोपनीय शिकायत अपडेट हुई।' : 'Confidential report updated.'
+              )
+            }
+          />
+        );
+      case 'admin_notifications':
+        return (
+          <AdminNotificationsView
+            lang={lang}
+            workers={workers}
+            availableSites={availableSites}
+            requests={requests}
+            complaints={complaints}
+            confidentialComplaints={confidentialComplaints}
+            salarySlips={salarySlips}
+            attendance={attendance}
+          />
+        );
+      case 'admin_live_monitoring':
+        return (
+          <AdminLiveMonitoringView
+            lang={lang}
+            workers={workers}
+            attendance={attendance}
+            supervisors={supervisors}
+            requests={requests}
+            complaints={complaints}
+            availableSites={availableSites}
+            selectedSiteId={selectedSiteId}
+            onSelectSite={setSelectedSiteId}
+            senderName={user.displayName || 'SVR Admin'}
+          />
+        );
+      case 'admin_reports':
+        return (
+          <AdminReportsView
+            lang={lang}
+            workers={scopedWorkers}
+            supervisors={supervisors}
+            attendance={scopedAttendance}
+            requests={scopedRequests}
+            complaints={scopedComplaints}
+            confidentialComplaints={confidentialComplaints}
+            salarySlips={scopedSalarySlips}
+            actor={user.email || 'Admin'}
+          />
+        );
+      case 'admin_settings':
+        return (
+          <AdminSystemSettingsView
+            lang={lang}
+            onSelectLang={chooseLang}
+            workers={workers}
+            attendance={attendance}
+            salarySlips={salarySlips}
           />
         );
       case 'admin_approvals':
@@ -500,19 +795,45 @@ export function AdminShell({
         );
       case 'admin_safety':
         return (
-          <SupervisorSafetyView
-            lang={lang}
-            workers={scopedWorkers}
-            requests={scopedRequests}
-            onProcessRequest={(input) =>
-              runAction(
-                () => processWorkerRequest(input),
-                lang === 'hi'
-                  ? '4-अंकीय OTP जारी कर वर्कर के ऐप में भेजा गया।'
-                  : 'Safety PPE marked ready and 4-digit OTP dispatched.'
-              )
-            }
-          />
+          <div className="space-y-4">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-xs no-print">
+              <button
+                type="button"
+                onClick={() => setSafetySubTab('requests')}
+                className={`px-4 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                  safetySubTab === 'requests' ? 'bg-[#0F1B2D] text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {lang === 'hi' ? 'PPE अनुरोध व OTP' : 'PPE Requests & OTP'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSafetySubTab('inventory')}
+                className={`px-4 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                  safetySubTab === 'inventory' ? 'bg-[#0F1B2D] text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {lang === 'hi' ? 'स्टॉक रजिस्टर व घटनाएं' : 'Stock & Incidents'}
+              </button>
+            </div>
+            {safetySubTab === 'requests' ? (
+              <SupervisorSafetyView
+                lang={lang}
+                workers={scopedWorkers}
+                requests={scopedRequests}
+                onProcessRequest={(input) =>
+                  runAction(
+                    () => processWorkerRequest(input),
+                    lang === 'hi'
+                      ? '4-अंकीय OTP जारी कर वर्कर के ऐप में भेजा गया।'
+                      : 'Safety PPE marked ready and 4-digit OTP dispatched.'
+                  )
+                }
+              />
+            ) : (
+              <AdminPpeInventoryPanel lang={lang} availableSites={availableSites} requests={scopedRequests} />
+            )}
+          </div>
         );
       case 'admin_crew':
         return (
@@ -520,12 +841,20 @@ export function AdminShell({
             lang={lang}
             defaultSiteId={selectedSiteId === 'all' ? 'site_sector18_plant' : selectedSiteId}
             defaultSiteName={activeSiteName}
+            availableSites={availableSites}
+            externalSearch={globalSearch}
+            onExternalSearchChange={setGlobalSearch}
+            openAddTick={addLabourTick}
             workers={scopedWorkers}
             roster={scopedRoster}
+            attendance={scopedAttendance}
+            requests={scopedRequests}
+            complaints={scopedComplaints}
+            onOpenDocs={() => navigate('admin_docs')}
             onAddRosterWorker={(input) =>
               runAction(
                 () => saveSiteRosterWorker(input),
-                lang === 'hi' ? 'वर्कर साइट रोस्टर में जुड़ गया।' : 'Worker pre-registered on site roster.'
+                lang === 'hi' ? 'लेबर रोस्टर लाइव अपडेट हो गया।' : 'Labour roster saved live to Firestore.'
               )
             }
             onRemoveRosterWorker={(email) =>
@@ -537,29 +866,126 @@ export function AdminShell({
             onUpdateWorkerFull={(workerId, updates) =>
               runAction(
                 () => adminUpdateWorkerAssignment(workerId, updates),
-                lang === 'hi' ? 'वर्कर विवरण व साइट अपडेट हो गई।' : 'Worker assignment updated live.'
+                lang === 'hi' ? 'वर्कर विवरण व साइट अपडेट हो गई।' : 'Worker profile updated live.'
+              )
+            }
+            onToggleWorkerActive={(worker, nextActive, reason) =>
+              runAction(
+                () => adminSetWorkerActiveStatus(worker, nextActive, reason),
+                nextActive
+                  ? lang === 'hi'
+                    ? `${worker.fullName} को सक्रिय (Active) किया गया।`
+                    : `${worker.fullName} marked Active.`
+                  : lang === 'hi'
+                    ? `${worker.fullName} को निष्क्रिय (Inactive) किया गया।`
+                    : `${worker.fullName} marked Inactive.`
               )
             }
             onExportCrewCsv={handleExportCrewCsv}
           />
         );
-      case 'admin_salary':
+      case 'admin_sites':
         return (
-          <SupervisorSalaryView
+          <AdminSitesView
             lang={lang}
-            workers={scopedWorkers}
-            attendance={scopedAttendance}
-            requests={scopedRequests}
-            salarySlips={scopedSalarySlips}
-            onExportCsv={handleExportPayrollCsv}
-            onPublishSlip={(input) =>
+            workers={workers}
+            attendance={attendance}
+            supervisors={supervisors}
+            onTransferWorker={(worker, targetSiteId, targetSiteName) =>
               runAction(
-                () => publishSalarySlip(input),
+                () =>
+                  adminUpdateWorkerAssignment(worker.ownerId, {
+                    siteId: targetSiteId,
+                    siteName: targetSiteName,
+                    supervisorName: worker.supervisorName,
+                    supervisorPhone: worker.supervisorPhone,
+                    designation: worker.designation,
+                    dailyWage: worker.dailyWage,
+                    otRatePerHour: worker.otRatePerHour,
+                    roomNumber: worker.roomNumber,
+                    teamId: worker.teamId,
+                    leaveBalance: worker.leaveBalance,
+                  }),
                 lang === 'hi'
-                  ? 'सैलरी स्लिप जारी हो गई — वर्कर के ऐप में लाइव दिखेगी।'
-                  : 'Salary slip published live to SVR Labour.'
+                  ? `${worker.fullName} को ${targetSiteName} पर ट्रांसफर किया गया।`
+                  : `${worker.fullName} transferred live to ${targetSiteName}.`
               )
             }
+          />
+        );
+      case 'admin_docs':
+        return <AdminDocsVaultView lang={lang} workers={scopedWorkers} />;
+      case 'admin_bulk_payroll':
+      case 'admin_salary':
+        return (
+          <div className="space-y-4">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-xs no-print">
+              <button
+                type="button"
+                onClick={() => setPayrollSubTab('bulk')}
+                className={`px-4 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                  payrollSubTab === 'bulk'
+                    ? 'bg-[#0F1B2D] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {lang === 'hi' ? 'बल्क पेरोल, NEFT व UTR' : 'Bulk Payroll & UTR'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPayrollSubTab('single')}
+                className={`px-4 py-1.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                  payrollSubTab === 'single'
+                    ? 'bg-[#0F1B2D] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {lang === 'hi' ? 'एकल सैलरी स्लिप' : 'Single Worker Slip'}
+              </button>
+            </div>
+            {payrollSubTab === 'bulk' ? (
+              <AdminBulkPayrollView
+                lang={lang}
+                workers={scopedWorkers}
+                attendance={scopedAttendance}
+                requests={scopedRequests}
+                complaints={scopedComplaints}
+                salarySlips={scopedSalarySlips}
+                onPublishSlip={(input) =>
+                  runAction(
+                    () => publishSalarySlip(input),
+                    lang === 'hi'
+                      ? 'सैलरी स्लिप जारी हो गई।'
+                      : `Salary slip saved for ${input.worker.fullName}.`
+                  )
+                }
+              />
+            ) : (
+              <SupervisorSalaryView
+                lang={lang}
+                workers={scopedWorkers}
+                attendance={scopedAttendance}
+                requests={scopedRequests}
+                salarySlips={scopedSalarySlips}
+                onExportCsv={handleExportPayrollCsv}
+                onPublishSlip={(input) =>
+                  runAction(
+                    () => publishSalarySlip(input),
+                    lang === 'hi'
+                      ? 'सैलरी स्लिप जारी हो गई — वर्कर के ऐप में लाइव दिखेगी।'
+                      : 'Salary slip published live to SVR Labour.'
+                  )
+                }
+              />
+            )}
+          </div>
+        );
+      case 'admin_roles':
+        return (
+          <AdminRolesView
+            lang={lang}
+            primaryAdminEmail={user.email || 'rk9407910@gmail.com'}
+            availableSites={availableSites}
           />
         );
       case 'admin_chat':
@@ -586,6 +1012,8 @@ export function AdminShell({
             supervisors={supervisors}
             workers={workers}
             requests={requests}
+            attendance={attendance}
+            availableSites={availableSites}
             onSaveSupervisor={(input) =>
               runAction(
                 () => saveSupervisorAssignment(input),
@@ -645,66 +1073,83 @@ export function AdminShell({
   };
 
   const renderSidebarContent = () => (
-    <div className="flex flex-col h-full">
-      <div className="px-5 py-5 border-b border-slate-100">
-        <p className="text-lg font-bold tracking-tight text-[#0F1B2D]">{t.adminBrand}</p>
-        <p className="text-xs text-slate-500 mt-0.5">{user.email}</p>
+    <div className="flex flex-col h-full bg-white border-r border-slate-200 text-slate-800 select-none">
+      {/* Brand Header matching screenshot */}
+      <div className="px-5 h-16 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <ShieldCheck className="w-5 h-5 text-slate-900 shrink-0" />
+          <span className="text-[13px] font-extrabold tracking-wide text-slate-900 uppercase truncate">
+            SVR ENGINEERING
+          </span>
+        </div>
+        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-semibold border border-emerald-200/60 shrink-0">
+          Admin
+        </span>
       </div>
 
-      <div className="px-4 pt-3">
-        <label className="block text-[11px] font-semibold text-slate-500 mb-1">
-          {lang === 'hi' ? 'साइट फ़िल्टर' : 'Site Scope'}
-        </label>
+      {/* Site Scope Selector */}
+      <div className="px-4 pt-3 pb-2 border-b border-slate-100">
         <select
           value={selectedSiteId}
           onChange={(e) => setSelectedSiteId(e.target.value)}
-          className="w-full h-9 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-mono text-slate-800"
+          className="w-full h-9 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
         >
           <option value="all">
-            {lang === 'hi' ? 'सभी साइट्स (All Sites)' : 'All Sites'} ({workers.length})
+            {lang === 'hi' ? 'सभी साइट्स' : 'All Sites'} ({workers.length})
           </option>
           {availableSites.map((s) => (
             <option key={s.id} value={s.id}>
-              {s.id}
+              {s.name}
             </option>
           ))}
         </select>
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+      {/* Exact §19 9-Group Navigation matching Enterprise v3.0 PDF */}
+      <nav className="flex-1 overflow-y-auto px-2.5 py-2 space-y-3">
         {navGroups.map((group) => (
           <div key={group.titleEn}>
-            <p className="px-3 text-xs font-semibold text-slate-400 mb-1.5">
+            <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
               {lang === 'hi' ? group.titleHi : group.titleEn}
             </p>
             <ul className="space-y-0.5">
               {group.items.map((item) => {
                 const Icon = item.icon;
-                const active = activeModule === item.id;
+                const active =
+                  activeModule === item.id ||
+                  (item.id === 'admin_attendance_matrix' && activeModule === 'admin_attendance') ||
+                  (item.id === 'admin_bulk_payroll' && activeModule === 'admin_salary') ||
+                  (item.id === 'admin_complaints' && activeModule === 'admin_confidential') ||
+                  (item.id === 'admin_hr' && (activeModule === 'admin_roles' || activeModule === 'admin_docs'));
                 return (
                   <li key={item.id}>
                     <button
                       type="button"
                       onClick={() => navigate(item.id)}
-                      className={`w-full min-h-[42px] px-3 rounded-xl flex items-center justify-between gap-2.5 text-sm font-medium transition-colors cursor-pointer ${
-                        active ? 'bg-[#0F1B2D] text-white' : 'text-slate-700 hover:bg-slate-100'
+                      className={`w-full min-h-[38px] px-3 rounded-xl flex items-center justify-between gap-2 text-[13px] transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-slate-100 text-slate-900 font-semibold'
+                          : 'text-slate-700 font-medium hover:bg-slate-50 hover:text-slate-900'
                       }`}
                     >
-                      <span className="flex items-center gap-2.5 truncate">
+                      <span className="flex items-center gap-3 min-w-0">
                         <Icon
-                          className={`w-4 h-4 shrink-0 ${active ? 'text-amber-400' : 'text-slate-500'}`}
+                          className={`w-[17px] h-[17px] shrink-0 ${
+                            active ? 'text-emerald-700' : 'text-slate-500'
+                          }`}
                         />
                         <span className="truncate">{getModuleLabel(item.id, lang)}</span>
                       </span>
-                      {item.badge && item.badge > 0 ? (
-                        <span
-                          className={`text-xs font-mono font-bold tabular-nums ${
-                            active ? 'text-amber-300' : 'text-amber-700'
-                          }`}
-                        >
-                          {item.badge}
-                        </span>
-                      ) : null}
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        {item.badge && item.badge > 0 ? (
+                          <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-mono font-bold tabular-nums">
+                            {item.badge}
+                          </span>
+                        ) : null}
+                        <ChevronRight
+                          className={`w-3.5 h-3.5 ${active ? 'text-slate-700' : 'text-slate-400'}`}
+                        />
+                      </span>
                     </button>
                   </li>
                 );
@@ -714,67 +1159,79 @@ export function AdminShell({
         ))}
       </nav>
 
-      <div className="p-3 border-t border-slate-100 space-y-1.5">
-        <button
-          type="button"
-          onClick={() => {
-            setDrawerOpen(false);
-            onSwitchToSupervisorView();
-          }}
-          className="w-full min-h-[38px] px-3 rounded-xl flex items-center gap-2 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-        >
-          <UserCheck className="w-3.5 h-3.5 text-amber-700" />
-          <span>{lang === 'hi' ? 'SVR Supervisor व्यू' : 'Open Supervisor View'}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setDrawerOpen(false);
-            onSwitchToWorkerView();
-          }}
-          className="w-full min-h-[38px] px-3 rounded-xl flex items-center gap-2 text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
-        >
-          <Building2 className="w-3.5 h-3.5 text-slate-500" />
-          <span>{lang === 'hi' ? 'SVR Labour व्यू' : 'Open Worker View'}</span>
-        </button>
-        <div className="flex items-center gap-2">
-          <div className="flex-1 min-w-0">
-            <LanguageSwitcher lang={lang} onSelectLang={chooseLang} fullWidth />
-          </div>
-          <ThemeToggle compact />
+      {/* Portal Switchers & Account Footer */}
+      <div className="p-3 border-t border-slate-100 space-y-2 shrink-0 bg-slate-50/70">
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerOpen(false);
+              onSwitchToSupervisorView();
+            }}
+            className="h-8 px-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-medium text-slate-700 flex items-center justify-center gap-1 cursor-pointer transition-colors"
+          >
+            <UserCheck className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            <span className="truncate">{lang === 'hi' ? 'सुपरवाइजर' : 'Supervisor'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerOpen(false);
+              onSwitchToWorkerView();
+            }}
+            className="h-8 px-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-medium text-slate-700 flex items-center justify-center gap-1 cursor-pointer transition-colors"
+          >
+            <Building2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <span className="truncate">{lang === 'hi' ? 'वर्कर' : 'Worker'}</span>
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onLogout}
-          className="w-full min-h-[38px] px-3 rounded-xl flex items-center gap-2 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span>{t.logout}</span>
-        </button>
+
+        <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white border border-slate-200/80">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-800 font-bold text-xs flex items-center justify-center shrink-0">
+              {(user.displayName || user.email || 'A').slice(0, 1).toUpperCase()}
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-900 truncate">
+                {user.displayName || 'SVR Admin'}
+              </p>
+              <p className="text-[10px] text-slate-500 truncate">{user.email}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onLogout}
+            aria-label={t.logout}
+            title={t.logout}
+            className="p-1.5 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer shrink-0"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
       </div>
     </div>
   );
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] flex">
-      {/* Desktop 260px Sidebar */}
-      <aside className="hidden lg:block w-[260px] shrink-0 bg-white border-r border-slate-200/90 sticky top-0 h-screen no-print">
+    <div className="min-h-screen bg-[#F3F5F8] flex">
+      {/* Persistent Desktop/Tablet Brand Sidebar (visible at 768px+, including Android Chrome Desktop Mode) */}
+      <aside className="hidden md:block w-[232px] lg:w-[260px] shrink-0 sticky top-0 h-screen no-print shadow-sm z-30">
         {renderSidebarContent()}
       </aside>
 
-      {/* Mobile Drawer */}
+      {/* Responsive Mobile Web Drawer */}
       {drawerOpen ? (
-        <div className="fixed inset-0 z-50 lg:hidden flex no-print">
+        <div className="fixed inset-0 z-50 md:hidden flex no-print">
           <div
-            className="absolute inset-0 bg-slate-950/50 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-slate-950/60 backdrop-blur-[2px]"
             onClick={() => setDrawerOpen(false)}
           />
-          <div className="relative w-72 max-w-[85vw] bg-white h-full shadow-2xl flex flex-col pt-safe pb-safe">
+          <div className="relative w-72 max-w-[85vw] h-full shadow-2xl flex flex-col">
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}
               aria-label="Close menu"
-              className="absolute right-3 top-[calc(max(env(safe-area-inset-top,0px),var(--safe-area-inset-top,0px))+0.75rem)] min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
+              className="absolute right-3 top-3.5 z-10 h-9 w-9 flex items-center justify-center rounded-lg text-slate-300 hover:bg-white/10"
             >
               <X className="w-5 h-5" />
             </button>
@@ -783,121 +1240,108 @@ export function AdminShell({
         </div>
       ) : null}
 
-      {/* Main Content */}
+      {/* Main Web Workspace */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Desktop Breadcrumb Header (single-row top bar contract) */}
-        <header className="hidden lg:flex h-16 px-8 bg-white border-b border-slate-200/90 items-center justify-between gap-8 sticky top-0 z-20 no-print">
-          <div className="flex items-center gap-2 text-sm min-w-0">
-            <span className="font-semibold text-slate-500 whitespace-nowrap">
-              {t.adminBrand}
-            </span>
-            <span className="text-slate-300">/</span>
-            <span className="font-semibold text-[#0F1B2D] truncate">
-              {getModuleLabel(activeModule, lang)}
-            </span>
+        {/* Sticky Enterprise Web Topbar */}
+        <header className="h-16 px-4 sm:px-6 lg:px-8 bg-white border-b border-slate-200 flex items-center justify-between gap-4 sticky top-0 z-20 no-print">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open menu"
+              className="md:hidden h-9 w-9 flex items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100 shrink-0"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="hidden sm:inline font-medium text-slate-400 whitespace-nowrap">
+                {lang === 'hi' ? 'डैशबोर्ड' : 'Console'}
+              </span>
+              <span className="hidden sm:inline text-slate-300">/</span>
+              <h1 className="font-bold text-slate-900 truncate text-sm sm:text-base">
+                {getModuleLabel(activeModule, lang)}
+              </h1>
+              <span className="hidden xl:inline-flex items-center gap-1.5 ml-2 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200/80 text-[10px] font-semibold text-emerald-700 whitespace-nowrap">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                {lang === 'hi' ? 'लाइव सिंक' : 'Live Sync'}
+              </span>
+            </div>
           </div>
-          <div className="shrink-0 flex items-center gap-2.5">
+
+          {/* Center Global Search Bar (Desktop) */}
+          <div className="hidden md:flex flex-1 max-w-md mx-2">
+            <div className="relative w-full">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={globalSearch}
+                onChange={(e) => {
+                  setGlobalSearch(e.target.value);
+                  if (activeModule !== 'admin_crew' && e.target.value.trim().length > 0) {
+                    setActiveModule('admin_crew');
+                  }
+                }}
+                placeholder={
+                  lang === 'hi'
+                    ? 'लेबर नाम, कोड या मोबाइल खोजें...'
+                    : 'Search worker name, code, mobile or site...'
+                }
+                className="w-full h-9 rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-[#0F1B2D] focus:ring-2 focus:ring-[#0F1B2D]/10 transition-colors"
+              />
+            </div>
+          </div>
+
+          {/* Right Quick Actions */}
+          <div className="shrink-0 flex items-center gap-2">
             <ThemeToggle compact />
             <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
             <button
               type="button"
               onClick={
-                activeModule === 'admin_salary'
+                activeModule === 'admin_salary' || activeModule === 'admin_bulk_payroll'
                   ? handleExportPayrollCsv
                   : activeModule === 'admin_crew'
                     ? handleExportCrewCsv
                     : handleExportAttendanceCsv
               }
-              className="min-h-[38px] px-4 rounded-xl bg-[#0F1B2D] hover:bg-[#1B2D47] text-white text-xs font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex h-9 px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              title="Export CSV"
             >
-              <Download className="w-3.5 h-3.5 text-amber-400" />
-              <span>
-                {activeModule === 'admin_salary'
-                  ? lang === 'hi'
-                    ? 'पेरोल CSV'
-                    : 'Export Payroll CSV'
-                  : activeModule === 'admin_crew'
-                    ? lang === 'hi'
-                      ? 'क्रू CSV'
-                      : 'Export Crew CSV'
-                    : lang === 'hi'
-                      ? 'हाजिरी CSV'
-                      : 'Export Attendance CSV'}
-              </span>
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">CSV</span>
             </button>
-          </div>
-        </header>
-
-        {/* Mobile Top Bar */}
-        <header className="lg:hidden sticky top-0 z-30 pt-safe bg-white/95 backdrop-blur-md border-b border-slate-200/90 no-print">
-          <div className="h-14 px-3 flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={() => setDrawerOpen(true)}
-              aria-label="Open menu"
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-800 hover:bg-slate-100"
+              onClick={() => {
+                navigate('admin_crew');
+                setAddLabourTick((n) => n + 1);
+              }}
+              className="h-9 px-3.5 rounded-lg bg-[#0F1B2D] hover:bg-[#1B2D47] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-xs transition-colors"
             >
-              <Menu className="w-5 h-5" />
+              <Plus className="w-3.5 h-3.5 text-amber-400" />
+              <span>{lang === 'hi' ? 'नया लेबर' : 'Add Labour'}</span>
             </button>
-            <span className="text-base font-semibold text-[#0F1B2D] truncate">
-              {getModuleLabel(activeModule, lang)}
-            </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <ThemeToggle compact />
-              <LanguageSwitcher lang={lang} onSelectLang={chooseLang} />
-            </div>
           </div>
         </header>
 
         <NetworkStatusBar lang={lang} />
 
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10">
+        {/* Fluid Wide Web Content Canvas */}
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-12">
           {renderModule()}
         </main>
-      </div>
 
-      {/* Mobile Bottom Navigation */}
-      <nav
-        aria-label="Admin navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 grid grid-cols-5 items-center min-h-16 pt-1 pb-safe no-print"
-      >
-        {bottomTabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeModule === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => navigate(tab.id)}
-              className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-                active ? 'text-[#0F1B2D]' : 'text-slate-500'
-              }`}
-            >
-              <Icon className={`w-5 h-5 ${active ? 'text-amber-600' : 'text-slate-500'}`} />
-              <span className="truncate max-w-[68px]">{getModuleLabel(tab.id, lang)}</span>
-              {tab.badge && tab.badge > 0 ? (
-                <span className="absolute top-1 right-3 text-[10px] font-mono font-bold text-amber-700">
-                  {tab.badge}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-            !bottomTabs.some((b) => b.id === activeModule) ? 'text-[#0F1B2D]' : 'text-slate-500'
-          }`}
-        >
-          <LayoutGrid
-            className={`w-5 h-5 ${
-              !bottomTabs.some((b) => b.id === activeModule) ? 'text-amber-600' : 'text-slate-500'
-            }`}
-          />
-          <span>{t.more}</span>
-        </button>
-      </nav>
+        {/* Subtle Web Footer */}
+        <footer className="mt-auto px-4 sm:px-6 lg:px-8 py-4 border-t border-slate-200/80 bg-white/60 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2 no-print">
+          <span>
+            © {new Date().getFullYear()} SVR Engineering ·{' '}
+            {lang === 'hi' ? 'एडमिन वेब कंट्रोल पोर्टल' : 'Workforce Admin Web Portal'}
+          </span>
+          <span className="font-mono text-[11px] text-slate-400">
+            v3.1 ERP · Firebase Live Sync
+          </span>
+        </footer>
+      </div>
 
       <ToastNotice notice={notice} onClose={() => setNotice(null)} />
     </div>

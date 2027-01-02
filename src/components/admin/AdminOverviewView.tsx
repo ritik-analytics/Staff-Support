@@ -1,58 +1,55 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   Building2,
   ClipboardCheck,
   Clock,
   Download,
   HardHat,
-  Megaphone,
-  Pin,
+  MessageSquareWarning,
+  Plus,
   ShieldAlert,
-  Trash2,
+  TrendingUp,
+  UserCheck,
   Users,
+  UserX,
+  Wallet,
+  Zap,
 } from 'lucide-react';
-import { downloadCsv, sendLiveBroadcastToWorkers } from '../../lib/adminService';
+import { downloadCsv } from '../../lib/adminService';
 import {
-  loadBroadcastNotices,
-  saveBroadcastNotices,
-  syncBroadcastNoticesFromCloud,
-  type BroadcastNotice,
-  type NoticeAudience,
-  type NoticeCategory,
-} from '../../lib/noticeBoardStore';
-import { isPendingOnboarding } from '../../lib/onboardingApproval';
+  getWorkerShift,
+  loadEnterpriseV3State,
+  logReportExport,
+  syncEnterpriseV3FromCloud,
+} from '../../lib/enterpriseV3Store';
+import { isPendingOnboarding, isWorkerActive, stripOnboardingTag } from '../../lib/onboardingApproval';
+import { loadManagedSites, syncManagedSitesFromCloud, type ManagedSite } from '../../lib/siteManagementStore';
+import { evaluateRequestSla, loadSlaConfig } from '../../lib/slaEngine';
 import {
   getMillis,
   type AdminModuleId,
   type AttendanceRecord,
   type ConfidentialComplaint,
   type Lang,
+  type SalarySlip,
   type SiteRosterEntry,
   type SupervisorAssignment,
   type WorkerComplaint,
   type WorkerProfile,
   type WorkerRequest,
 } from '../../types';
-import { formatINR, SectionHeader, StatusText } from '../ui/Primitives';
-
-interface SiteSummaryRow {
-  siteId: string;
-  siteName: string;
-  supervisorNames: string[];
-  crewCount: number;
-  rosterPendingCount: number;
-  presentToday: number;
-  pendingRequests: number;
-  openComplaints: number;
-}
+import { formatINR, StatusText } from '../ui/Primitives';
 
 export function AdminOverviewView({
   lang,
   selectedSiteId,
   onSelectSite,
   onNavigate,
+  onOpenAddLabour,
   workers,
   roster,
   attendance,
@@ -60,11 +57,13 @@ export function AdminOverviewView({
   complaints,
   supervisors,
   confidentialComplaints,
+  salarySlips = [],
 }: {
   lang: Lang;
   selectedSiteId: string;
   onSelectSite: (siteId: string) => void;
   onNavigate: (module: AdminModuleId) => void;
+  onOpenAddLabour?: () => void;
   workers: WorkerProfile[];
   roster: SiteRosterEntry[];
   attendance: AttendanceRecord[];
@@ -72,592 +71,585 @@ export function AdminOverviewView({
   complaints: WorkerComplaint[];
   supervisors: SupervisorAssignment[];
   confidentialComplaints: ConfidentialComplaint[];
+  salarySlips?: SalarySlip[];
 }) {
-  const today = new Date().toISOString().slice(0, 10);
-
-  const [notices, setNotices] = useState<BroadcastNotice[]>(() => loadBroadcastNotices());
-  const [noticeTitle, setNoticeTitle] = useState('');
-  const [noticeMsg, setNoticeMsg] = useState('');
-  const [noticeCategory, setNoticeCategory] = useState<NoticeCategory>('general');
-  const [noticeAudience, setNoticeAudience] = useState<NoticeAudience>('all');
-  const [noticeSite, setNoticeSite] = useState<string>('all');
-  const [noticePinned, setNoticePinned] = useState(false);
-  const [noticeFeedback, setNoticeFeedback] = useState('');
+  const [dateFilter, setDateFilter] = useState(() => new Date().toISOString().slice(0, 10));
+  const [deptFilter, setDeptFilter] = useState('all');
+  const [shiftFilter, setShiftFilter] = useState('all');
+  const [graphMode, setGraphMode] = useState<'daily' | 'weekly' | 'monthly'>('daily');
+  const [managedSites, setManagedSites] = useState<ManagedSite[]>(() => loadManagedSites());
+  const [v3State, setV3State] = useState(() => loadEnterpriseV3State());
 
   useEffect(() => {
     let active = true;
-    void syncBroadcastNoticesFromCloud().then((items) => {
-      if (active) setNotices(items);
+    void syncManagedSitesFromCloud().then((list) => {
+      if (active) setManagedSites(list);
+    });
+    void syncEnterpriseV3FromCloud().then((st) => {
+      if (active) setV3State(st);
     });
     return () => {
       active = false;
     };
   }, []);
 
-  const metrics = useMemo(() => {
-    const todayAtt = attendance.filter((a) => a.date === today);
-    const presentToday = todayAtt.filter((a) => a.status === 'present').length;
-    const halfToday = todayAtt.filter((a) => a.status === 'half_day').length;
-    const pendingRequests = requests.filter((r) => ['pending', 'escalated'].includes(r.status));
-    const urgentPending = pendingRequests.filter((r) => r.requestType === 'urgent_money');
-    const slaBreached = pendingRequests.filter((r) => {
-      const hrs = (Date.now() - getMillis(r.createdAt)) / 3600000;
-      return r.status === 'escalated' || (r.slaHours > 0 && hrs >= r.slaHours);
+  const slaConfig = loadSlaConfig();
+  const monthKey = dateFilter.slice(0, 7);
+
+  const departments = useMemo(() => {
+    const s = new Set<string>();
+    workers.forEach((w) => s.add(stripOnboardingTag(w.department)));
+    return Array.from(s).sort();
+  }, [workers]);
+
+  // Apply Dashboard-level filters (Site is already scoped by shell, apply Dept & Shift here)
+  const filteredWorkers = useMemo(() => {
+    return workers.filter((w) => {
+      if (deptFilter !== 'all' && stripOnboardingTag(w.department) !== deptFilter) return false;
+      if (shiftFilter !== 'all' && !getWorkerShift(w.ownerId).toLowerCase().includes(shiftFilter.toLowerCase())) {
+        return false;
+      }
+      return true;
     });
-    const openComplaints = complaints.filter((c) => c.status !== 'resolved');
+  }, [workers, deptFilter, shiftFilter]);
+
+  const filteredWorkerIds = useMemo(() => new Set(filteredWorkers.map((w) => w.ownerId)), [filteredWorkers]);
+
+  const kpis = useMemo(() => {
+    const activeWorkers = filteredWorkers.filter((w) => isWorkerActive(w)).length;
+    const totalSupervisors = supervisors.length;
     const activeSupervisors = supervisors.filter((s) => s.status === 'active').length;
-    const openConfidential = confidentialComplaints.filter((c) => c.status !== 'resolved');
-    const rosterAwaiting = roster.filter((r) => !r.claimedByUid).length;
+
+    const allSiteIds = new Set<string>();
+    managedSites.forEach((s) => allSiteIds.add(s.id));
+    workers.forEach((w) => w.siteId && allSiteIds.add(w.siteId));
+    const activeSites = managedSites.filter((s) => s.status === 'active').length || allSiteIds.size;
+    const inactiveSites = Math.max(0, allSiteIds.size - activeSites);
+
+    const dateAtt = attendance.filter((a) => a.date === dateFilter && filteredWorkerIds.has(a.ownerId));
+    const presentToday = dateAtt.filter((a) => a.status === 'present' || a.status === 'half_day').length;
+    const absentToday = dateAtt.filter((a) => a.status === 'absent').length;
+
+    const relevantReqs = requests.filter((r) => filteredWorkerIds.has(r.ownerId));
+    const pendingRequests = relevantReqs.filter((r) => ['pending', 'escalated'].includes(r.status));
+    const overdueRequests = pendingRequests.filter((r) => {
+      const sla = evaluateRequestSla(r, slaConfig);
+      return sla.isOverdue || r.status === 'escalated';
+    });
+    const emergencyRequests = pendingRequests.filter(
+      (r) => r.requestType === 'urgent_money' || r.isEmergency
+    );
+    const openComplaints =
+      complaints.filter((c) => c.status !== 'resolved' && filteredWorkerIds.has(c.ownerId)).length +
+      confidentialComplaints.filter((c) => c.status !== 'resolved').length;
+
+    const ppePending = pendingRequests.filter((r) => r.requestType === 'safety_ppe');
+    const ppeOverdue = ppePending.filter((r) => evaluateRequestSla(r, slaConfig).isOverdue);
     const pendingOnboarding = roster.filter((r) => isPendingOnboarding(r)).length;
 
     return {
-      todayAtt,
-      presentToday,
-      halfToday,
-      pendingRequests,
-      urgentPending,
-      slaBreached,
-      openComplaints,
+      totalWorkers: filteredWorkers.length,
+      activeWorkers,
+      totalSupervisors,
       activeSupervisors,
-      openConfidential,
-      rosterAwaiting,
+      totalSites: allSiteIds.size,
+      activeSites,
+      inactiveSites,
+      presentToday,
+      absentToday,
+      pendingRequestsCount: pendingRequests.length,
+      overdueRequestsCount: overdueRequests.length,
+      emergencyRequestsCount: emergencyRequests.length,
+      openComplaints,
+      ppePendingCount: ppePending.length,
+      ppeOverdueCount: ppeOverdue.length,
       pendingOnboarding,
+      emergencyList: emergencyRequests.slice(0, 4),
+      overdueList: overdueRequests.slice(0, 5),
+      pendingRequests,
     };
-  }, [attendance, today, requests, complaints, supervisors, confidentialComplaints, roster]);
+  }, [filteredWorkers, filteredWorkerIds, supervisors, managedSites, workers, attendance, dateFilter, requests, complaints, confidentialComplaints, roster, slaConfig]);
 
-  const siteRows = useMemo(() => {
-    const map = new Map<string, SiteSummaryRow>();
-    const ensure = (siteId: string, siteName: string) => {
-      const existing = map.get(siteId);
-      if (existing) {
-        if (siteName && !existing.siteName) existing.siteName = siteName;
-        return existing;
+  // Daily / Weekly / Monthly Attendance Chart Data
+  const chartBars = useMemo(() => {
+    const denom = Math.max(1, kpis.activeWorkers);
+    if (graphMode === 'daily') {
+      const arr: Array<{ label: string; count: number; pct: number }> = [];
+      for (let i = 13; i >= 0; i--) {
+        const d = new Date(`${dateFilter}T00:00:00`);
+        d.setDate(d.getDate() - i);
+        const key = d.toISOString().slice(0, 10);
+        const hits = attendance.filter(
+          (a) => a.date === key && filteredWorkerIds.has(a.ownerId) && (a.status === 'present' || a.status === 'half_day')
+        ).length;
+        arr.push({ label: key.slice(8), count: hits, pct: Math.min(100, Math.round((hits / denom) * 100)) });
       }
-      const created: SiteSummaryRow = {
-        siteId,
-        siteName: siteName || siteId,
-        supervisorNames: [],
-        crewCount: 0,
-        rosterPendingCount: 0,
-        presentToday: 0,
-        pendingRequests: 0,
-        openComplaints: 0,
-      };
-      map.set(siteId, created);
-      return created;
-    };
-
-    supervisors.forEach((sup) => {
-      const row = ensure(sup.assignedSiteId, sup.assignedSiteName);
-      if (sup.status === 'active') {
-        row.supervisorNames.push(sup.fullName);
-      }
-    });
-
-    workers.forEach((w) => {
-      const row = ensure(w.siteId, w.siteName);
-      row.crewCount += 1;
-    });
-
-    roster.forEach((r) => {
-      if (!r.claimedByUid) {
-        const row = ensure(r.siteId, r.siteName);
-        row.rosterPendingCount += 1;
-      }
-    });
-
-    attendance.forEach((a) => {
-      if (a.date === today && (a.status === 'present' || a.status === 'half_day')) {
-        const w = workers.find((x) => x.ownerId === a.ownerId);
-        const sId = a.siteId || w?.siteId || 'site_sector18_plant';
-        const row = ensure(sId, a.siteName || w?.siteName || sId);
-        row.presentToday += 1;
-      }
-    });
-
-    requests.forEach((r) => {
-      if (['pending', 'escalated'].includes(r.status)) {
-        const w = workers.find((x) => x.ownerId === r.ownerId);
-        const sId = r.siteId || w?.siteId || 'site_sector18_plant';
-        const row = ensure(sId, w?.siteName || sId);
-        row.pendingRequests += 1;
-      }
-    });
-
-    complaints.forEach((c) => {
-      if (c.status !== 'resolved') {
-        const w = workers.find((x) => x.ownerId === c.ownerId);
-        const sId = c.siteId || w?.siteId || 'site_sector18_plant';
-        const row = ensure(sId, w?.siteName || sId);
-        row.openComplaints += 1;
-      }
-    });
-
-    return Array.from(map.values()).sort((a, b) => b.crewCount - a.crewCount);
-  }, [supervisors, workers, roster, attendance, today, requests, complaints]);
-
-  const handleExportSummaryCsv = () => {
-    downloadCsv(
-      `svr-daily-summary-${today}.csv`,
-      [
-        'Site ID',
-        'Site Name',
-        'Assigned Supervisors',
-        'Active Crew',
-        'Roster Pending',
-        'Present Today',
-        'Attendance %',
-        'Pending Requests',
-        'Open Complaints',
-      ],
-      siteRows.map((row) => [
-        row.siteId,
-        row.siteName,
-        row.supervisorNames.join('; ') || 'Unassigned',
-        row.crewCount,
-        row.rosterPendingCount,
-        row.presentToday,
-        row.crewCount > 0 ? `${Math.round((row.presentToday / row.crewCount) * 100)}%` : '0%',
-        row.pendingRequests,
-        row.openComplaints,
-      ])
-    );
-  };
-
-  const handlePublishNotice = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!noticeTitle.trim() || !noticeMsg.trim()) return;
-    const item: BroadcastNotice = {
-      id: `ntc_${Date.now()}`,
-      title: noticeTitle.trim(),
-      message: noticeMsg.trim(),
-      category: noticeCategory,
-      audience: noticeAudience,
-      siteId: noticeSite,
-      pinned: noticePinned,
-      createdBy: 'Admin',
-      createdAt: new Date().toISOString(),
-    };
-    const next = [item, ...notices];
-    setNotices(next);
-    const synced = await saveBroadcastNotices(next);
-    setNoticeTitle('');
-    setNoticeMsg('');
-    setNoticePinned(false);
-
-    let pushedCount = 0;
-    if (noticeAudience === 'all' || noticeAudience === 'workers') {
-      const targetWorkers =
-        noticeSite === 'all' ? workers : workers.filter((w) => w.siteId === noticeSite);
-      const notifCategory: 'attendance' | 'general' | 'leave' | 'safety' | 'salary' =
-        item.category === 'payroll'
-          ? 'salary'
-          : item.category === 'safety'
-            ? 'safety'
-            : item.category === 'shift'
-              ? 'attendance'
-              : 'general';
-      pushedCount = await sendLiveBroadcastToWorkers(targetWorkers, {
-        siteId: item.siteId,
-        title: item.title,
-        message: item.message,
-        category: notifCategory,
+      return arr;
+    }
+    if (graphMode === 'weekly') {
+      return [3, 2, 1, 0].map((wk) => {
+        const end = new Date(`${dateFilter}T00:00:00`);
+        end.setDate(end.getDate() - wk * 7);
+        const start = new Date(end);
+        start.setDate(end.getDate() - 6);
+        const hits = attendance.filter((a) => {
+          const dt = new Date(`${a.date}T00:00:00`);
+          return (
+            dt >= start &&
+            dt <= end &&
+            filteredWorkerIds.has(a.ownerId) &&
+            (a.status === 'present' || a.status === 'half_day')
+          );
+        }).length;
+        const pct = Math.min(100, Math.round((hits / (denom * 7)) * 100));
+        return { label: `W-${wk === 0 ? 'Now' : wk}`, count: hits, pct };
       });
     }
+    // Monthly (last 4 months)
+    return [3, 2, 1, 0].map((mOff) => {
+      const d = new Date(`${dateFilter}T00:00:00`);
+      d.setMonth(d.getMonth() - mOff);
+      const mk = d.toISOString().slice(0, 7);
+      const hits = attendance.filter(
+        (a) => a.date.startsWith(mk) && filteredWorkerIds.has(a.ownerId) && (a.status === 'present' || a.status === 'half_day')
+      ).length;
+      const pct = Math.min(100, Math.round((hits / (denom * 26)) * 100));
+      return { label: mk.slice(2), count: hits, pct };
+    });
+  }, [graphMode, dateFilter, attendance, filteredWorkerIds, kpis.activeWorkers]);
 
-    const countText =
-      pushedCount > 0
-        ? lang === 'hi'
-          ? ` (${pushedCount} वर्कर को लाइव सूचना भेजी गई!)`
-          : ` (Delivered live to ${pushedCount} worker(s)!)`
-        : '';
+  // Salary, Advance & Payment Overview
+  const financeOverview = useMemo(() => {
+    const monthSlips = salarySlips.filter((s) => s.monthKey === monthKey);
+    const totalPayroll = monthSlips.reduce((s, x) => s + x.netPayable, 0);
+    const paidAmount = monthSlips
+      .filter((s) => s.paymentStatus === 'paid')
+      .reduce((s, x) => s + x.netPayable, 0);
+    const pendingAmount = Math.max(0, totalPayroll - paidAmount);
+    const monthAdvance = requests
+      .filter(
+        (r) =>
+          (r.requestType === 'advance' || r.requestType === 'urgent_money') &&
+          r.status === 'approved' &&
+          r.targetDate.startsWith(monthKey)
+      )
+      .reduce((s, r) => s + r.amount, 0);
+    return { totalPayroll, paidAmount, pendingAmount, monthAdvance };
+  }, [salarySlips, requests, monthKey]);
 
-    setNoticeFeedback(
-      synced
-        ? lang === 'hi'
-          ? `सूचना क्लाउड पर प्रकाशित हुई${countText}`
-          : `Notice published live to cloud${countText}`
-        : pushedCount > 0
-          ? lang === 'hi'
-            ? `सूचना सीधे ${pushedCount} वर्कर ऐप नोटिफिकेशन में भेज दी गई!`
-            : `Sent live directly to ${pushedCount} worker notification inbox(es)!`
-          : lang === 'hi'
-            ? 'सूचना स्थानीय रूप से सेव हुई (cloud rules deploy के बाद सभी फोन पर दिखेगी)'
-            : 'Notice saved locally (cloud sync activates after Firestore rules deploy)'
+  // Site-wise distribution
+  const siteDistribution = useMemo(() => {
+    const map = new Map<string, { siteId: string; siteName: string; crew: number; present: number; pending: number }>();
+    filteredWorkers.forEach((w) => {
+      if (!map.has(w.siteId)) {
+        map.set(w.siteId, { siteId: w.siteId, siteName: w.siteName || w.siteId, crew: 0, present: 0, pending: 0 });
+      }
+      map.get(w.siteId)!.crew += 1;
+    });
+    attendance
+      .filter((a) => a.date === dateFilter && (a.status === 'present' || a.status === 'half_day') && filteredWorkerIds.has(a.ownerId))
+      .forEach((a) => {
+        const w = filteredWorkers.find((x) => x.ownerId === a.ownerId);
+        const sId = a.siteId || w?.siteId || 'site_sector18_plant';
+        if (map.has(sId)) map.get(sId)!.present += 1;
+      });
+    requests
+      .filter((r) => ['pending', 'escalated'].includes(r.status) && filteredWorkerIds.has(r.ownerId))
+      .forEach((r) => {
+        const w = filteredWorkers.find((x) => x.ownerId === r.ownerId);
+        const sId = r.siteId || w?.siteId || 'site_sector18_plant';
+        if (map.has(sId)) map.get(sId)!.pending += 1;
+      });
+    return Array.from(map.values()).sort((a, b) => b.crew - a.crew);
+  }, [filteredWorkers, attendance, dateFilter, filteredWorkerIds, requests]);
+
+  // Supervisor performance indicators
+  const supervisorStats = useMemo(() => {
+    return supervisors.map((sup) => {
+      const siteReqs = requests.filter((r) => r.siteId === sup.assignedSiteId);
+      const resolved = siteReqs.filter((r) => ['approved', 'rejected', 'resolved', 'confirmed'].includes(r.status)).length;
+      const pending = siteReqs.filter((r) => ['pending', 'escalated'].includes(r.status)).length;
+      const overdue = siteReqs.filter(
+        (r) => ['pending', 'escalated'].includes(r.status) && evaluateRequestSla(r, slaConfig).isOverdue
+      ).length;
+      const assignedCrew = workers.filter((w) => w.siteId === sup.assignedSiteId).length;
+      return { sup, assignedCrew, resolved, pending, overdue };
+    });
+  }, [supervisors, requests, workers, slaConfig]);
+
+  // Recent Activity Feed
+  const recentActivity = useMemo(() => {
+    const items: Array<{ id: string; title: string; sub: string; ts: number; tone: string }> = [];
+    requests.slice(0, 8).forEach((r) => {
+      const w = workers.find((x) => x.ownerId === r.ownerId);
+      items.push({
+        id: `req_${r.id}`,
+        title: `${r.title} (${r.status.toUpperCase()})`,
+        sub: `${w?.fullName || r.workerName || 'Worker'} · ${r.targetDate}`,
+        ts: getMillis(r.updatedAt || r.createdAt),
+        tone: r.isEmergency || r.requestType === 'urgent_money' ? 'bg-red-500' : 'bg-amber-500',
+      });
+    });
+    v3State.transfers.slice(0, 4).forEach((t) => {
+      items.push({
+        id: `tr_${t.id}`,
+        title: `Transferred ${t.workerName} → ${t.toSite}`,
+        sub: `${t.fromSite} · by ${t.actor}`,
+        ts: new Date(t.timestamp).getTime(),
+        tone: 'bg-sky-500',
+      });
+    });
+    items.sort((a, b) => b.ts - a.ts);
+    return items.slice(0, 7);
+  }, [requests, workers, v3State.transfers]);
+
+  const handleExportDashboardCsv = () => {
+    downloadCsv(
+      `svr-dashboard-summary-${dateFilter}.csv`,
+      ['Metric', 'Value'],
+      [
+        ['Total Workers', kpis.totalWorkers],
+        ['Active Workers', kpis.activeWorkers],
+        ['Total Supervisors', kpis.totalSupervisors],
+        ['Active Sites', kpis.activeSites],
+        ['Inactive Sites', kpis.inactiveSites],
+        ['Present Today', kpis.presentToday],
+        ['Absent Today', kpis.absentToday],
+        ['Pending Requests', kpis.pendingRequestsCount],
+        ['Overdue Requests', kpis.overdueRequestsCount],
+        ['Emergency Requests', kpis.emergencyRequestsCount],
+        ['Open Complaints', kpis.openComplaints],
+        ['Month Net Payroll (INR)', financeOverview.totalPayroll],
+        ['Month Paid Amount (INR)', financeOverview.paidAmount],
+        ['Month Advance Issued (INR)', financeOverview.monthAdvance],
+      ]
     );
+    logReportExport('Dashboard KPI Summary', 'Admin', `${dateFilter} / ${deptFilter} / ${shiftFilter}`);
   };
 
-  const handleTogglePin = async (id: string) => {
-    const next = notices.map((n) => (n.id === id ? { ...n, pinned: !n.pinned } : n));
-    setNotices(next);
-    await saveBroadcastNotices(next);
-  };
+  // Exact 10 Clickable KPI Cards from Enterprise v3.0 PDF §1
+  const kpiCards: Array<{
+    label: string;
+    value: string | number;
+    sub: string;
+    icon: typeof Users;
+    tone: string;
+    target: AdminModuleId;
+  }> = [
+    { label: lang === 'hi' ? 'कुल वर्कर' : 'Total Workers', value: kpis.totalWorkers, sub: `+${kpis.pendingOnboarding} pending onboarding`, icon: Users, tone: 'text-slate-900', target: 'admin_crew' },
+    { label: lang === 'hi' ? 'सक्रिय वर्कर' : 'Active Workers', value: kpis.activeWorkers, sub: `${Math.max(0, kpis.totalWorkers - kpis.activeWorkers)} inactive`, icon: UserCheck, tone: 'text-emerald-700', target: 'admin_crew' },
+    { label: lang === 'hi' ? 'कुल सुपरवाइजर' : 'Total Supervisors', value: kpis.totalSupervisors, sub: `${kpis.activeSupervisors} active`, icon: HardHat, tone: 'text-slate-900', target: 'admin_supervisors' },
+    { label: lang === 'hi' ? 'कुल साइट्स' : 'Total Sites', value: kpis.totalSites, sub: `${kpis.activeSites} active · ${kpis.inactiveSites} inactive`, icon: Building2, tone: 'text-slate-900', target: 'admin_sites' },
+    { label: lang === 'hi' ? 'आज उपस्थित' : 'Present Today', value: kpis.presentToday, sub: `${kpis.activeWorkers > 0 ? Math.round((kpis.presentToday / kpis.activeWorkers) * 100) : 0}% attendance`, icon: Clock, tone: 'text-emerald-700', target: 'admin_attendance_matrix' },
+    { label: lang === 'hi' ? 'आज अनुपस्थित' : 'Absent Today', value: kpis.absentToday, sub: dateFilter, icon: UserX, tone: 'text-red-700', target: 'admin_attendance_matrix' },
+    { label: lang === 'hi' ? 'लंबित अनुरोध' : 'Pending Requests', value: kpis.pendingRequestsCount, sub: 'All approval stages', icon: ClipboardCheck, tone: 'text-amber-700', target: 'admin_approvals' },
+    { label: lang === 'hi' ? 'ओवरड्यू अनुरोध' : 'Overdue Requests', value: kpis.overdueRequestsCount, sub: 'Missed SLA deadline', icon: AlertTriangle, tone: 'text-red-700', target: 'admin_approvals' },
+    { label: lang === 'hi' ? 'इमरजेंसी अनुरोध' : 'Emergency Requests', value: kpis.emergencyRequestsCount, sub: 'High priority (1h SLA)', icon: Zap, tone: 'text-red-700', target: 'admin_advance_money' },
+    { label: lang === 'hi' ? 'खुली शिकायतें' : 'Open Complaints', value: kpis.openComplaints, sub: 'General + confidential', icon: MessageSquareWarning, tone: 'text-amber-700', target: 'admin_complaints' },
+  ];
 
-  const handleDeleteNotice = async (id: string) => {
-    const next = notices.filter((n) => n.id !== id);
-    setNotices(next);
-    await saveBroadcastNotices(next);
-  };
+  const maxPpeOverdue = v3State.ppeStock.filter((i) => i.stockQty <= i.minAlertQty).length;
 
   return (
     <div className="space-y-6">
-      <SectionHeader
-        title={
-          lang === 'hi'
-            ? 'एडमिन कंट्रोल ओवरव्यू (दोनों ऐप लाइव सिंक)'
-            : 'Unified Admin Control Overview'
-        }
-        subtitle={
-          selectedSiteId === 'all'
-            ? lang === 'hi'
-              ? 'SVR Labour और SVR Supervisor ऐप्स का सभी साइट्स का रियल-टाइम डेटा एक स्थान पर'
-              : 'Real-time data across all sites from SVR Labour and SVR Supervisor apps'
-            : `${lang === 'hi' ? 'चयनित साइट फ़िल्टर:' : 'Filtered Site:'} ${selectedSiteId}`
-        }
-        action={
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+      {/* Header + Filters (Date, Site, Department, Shift) */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+            Enterprise v3.0 · Main Control Center
+          </p>
+          <h2 className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5">
+            {lang === 'hi' ? 'कंपनी डैशबोर्ड ओवरव्यू' : 'Dashboard – Main Control Center'}
+          </h2>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value)}
+            className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-mono"
+          />
+          <select
+            value={deptFilter}
+            onChange={(e) => setDeptFilter(e.target.value)}
+            className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+          >
+            <option value="all">{lang === 'hi' ? 'सभी विभाग' : 'All Depts'}</option>
+            {departments.map((d) => (
+              <option key={d} value={d}>{d}</option>
+            ))}
+          </select>
+          <select
+            value={shiftFilter}
+            onChange={(e) => setShiftFilter(e.target.value)}
+            className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs"
+          >
+            <option value="all">{lang === 'hi' ? 'सभी शिफ्ट' : 'All Shifts'}</option>
+            <option value="general">General</option>
+            <option value="day">Day</option>
+            <option value="evening">Evening</option>
+            <option value="night">Night</option>
+          </select>
+          <button
+            type="button"
+            onClick={handleExportDashboardCsv}
+            className="h-9 px-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>CSV</span>
+          </button>
+          {onOpenAddLabour ? (
             <button
               type="button"
-              onClick={handleExportSummaryCsv}
-              className="min-h-[40px] px-3.5 rounded-xl bg-[#0F1B2D] text-white text-xs font-semibold hover:bg-[#1B2D47] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              onClick={onOpenAddLabour}
+              className="h-9 px-3.5 rounded-lg bg-[#0F1B2D] hover:bg-[#1B2D47] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>{lang === 'hi' ? 'दैनिक सारांश CSV' : 'Summary CSV'}</span>
+              <Plus className="w-3.5 h-3.5 text-amber-400" />
+              <span>{lang === 'hi' ? 'नया लेबर' : 'Add Worker'}</span>
             </button>
-            {selectedSiteId !== 'all' ? (
-              <button
-                type="button"
-                onClick={() => onSelectSite('all')}
-                className="min-h-[40px] px-4 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-              >
-                {lang === 'hi' ? 'सभी साइट्स दिखाएं' : 'Show All Sites'}
-              </button>
-            ) : null}
-          </div>
-        }
-      />
-
-      {metrics.pendingOnboarding > 0 ? (
-        <button
-          type="button"
-          onClick={() => onNavigate('admin_crew')}
-          className="w-full text-left rounded-2xl bg-amber-50 border border-amber-300 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-amber-100/70 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center gap-3">
-            <Clock className="w-5 h-5 text-amber-700 shrink-0" />
-            <div>
-              <p className="text-sm font-bold text-amber-950">
-                {lang === 'hi'
-                  ? `${metrics.pendingOnboarding} नए वर्कर प्रोफ़ाइल एडमिन स्वीकृति प्रतीक्षित हैं`
-                  : `${metrics.pendingOnboarding} New Worker Profile(s) Awaiting Approval`}
-              </p>
-              <p className="text-xs text-amber-900/90 mt-0.5">
-                {lang === 'hi'
-                  ? 'सुपरवाइजर द्वारा बनाए गए नए लेबर की जांच व स्वीकृति के लिए क्लिक करें'
-                  : 'Submitted by site supervisors — click to review, approve, or reject'}
-              </p>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-950 whitespace-nowrap">
-            <span>{lang === 'hi' ? 'स्वीकृति खोलें' : 'Review Now'}</span>
-            <ArrowRight className="w-4 h-4" />
-          </span>
-        </button>
-      ) : null}
-
-      {/* Top KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <button
-          type="button"
-          onClick={() => onNavigate('admin_crew')}
-          className="text-left bg-white border border-slate-200 rounded-2xl p-4 hover:border-slate-300 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>{lang === 'hi' ? 'कुल सक्रिय वर्कर' : 'Active Crew'}</span>
-            <Users className="w-4 h-4 text-slate-400" />
-          </div>
-          <p className="text-2xl font-bold text-[#0F1B2D] font-mono tabular-nums mt-2">
-            {workers.length}
-          </p>
-          <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-            +{metrics.rosterAwaiting} {lang === 'hi' ? 'रोस्टर प्रतीक्षित' : 'roster awaiting'}
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('admin_attendance')}
-          className="text-left bg-white border border-slate-200 rounded-2xl p-4 hover:border-slate-300 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>{lang === 'hi' ? 'आज की हाजिरी' : 'Punched Today'}</span>
-            <Clock className="w-4 h-4 text-emerald-600" />
-          </div>
-          <p className="text-2xl font-bold text-emerald-700 font-mono tabular-nums mt-2">
-            {metrics.presentToday + metrics.halfToday}
-            <span className="text-sm font-normal text-slate-400">/{workers.length}</span>
-          </p>
-          <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-            {metrics.presentToday}P · {metrics.halfToday}H ({today})
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('admin_approvals')}
-          className="text-left bg-white border border-slate-200 rounded-2xl p-4 hover:border-slate-300 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>{lang === 'hi' ? 'लंबित व SLA अलर्ट' : 'Pending & SLA Alerts'}</span>
-            <ClipboardCheck className="w-4 h-4 text-amber-600" />
-          </div>
-          <p className="text-2xl font-bold text-amber-700 font-mono tabular-nums mt-2">
-            {metrics.pendingRequests.length + metrics.openComplaints.length}
-          </p>
-          <p className="text-xs text-red-700 mt-1 font-mono tabular-nums">
-            {metrics.slaBreached.length} {lang === 'hi' ? 'एस्केलेटेड / ओवरड्यू' : 'escalated / overdue'}
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('admin_confidential')}
-          className="text-left bg-white border border-slate-200 rounded-2xl p-4 hover:border-slate-300 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>{lang === 'hi' ? 'गोपनीय व सुपरवाइजर' : 'Confidential & Supervisors'}</span>
-            <ShieldAlert className="w-4 h-4 text-red-700" />
-          </div>
-          <p className="text-2xl font-bold text-red-700 font-mono tabular-nums mt-2">
-            {metrics.openConfidential.length}
-          </p>
-          <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
-            {metrics.activeSupervisors} {lang === 'hi' ? 'सक्रिय सुपरवाइजर' : 'active supervisors'}
-          </p>
-        </button>
+          ) : null}
+        </div>
       </div>
 
-      {/* Site-by-Site Operations Table */}
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-slate-500" />
-              <span>{lang === 'hi' ? 'साइट-वार लाइव स्थिति' : 'Site-by-Site Live Operations'}</span>
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {lang === 'hi'
-                ? 'किसी भी साइट पर क्लिक करके पूरा डैशबोर्ड उस साइट पर फ़िल्टर करें'
-                : 'Select any site row to filter all Admin modules to that site'}
-            </p>
+      {/* Emergency Alert Banner */}
+      {(kpis.emergencyRequestsCount > 0 || kpis.overdueRequestsCount > 0) ? (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-xs font-semibold text-red-900">
+            <ShieldAlert className="w-5 h-5 text-red-700 shrink-0" />
+            <span>
+              {kpis.emergencyRequestsCount} Emergency Alert(s) · {kpis.overdueRequestsCount} Overdue SLA Escalation(s) require immediate attention!
+            </span>
           </div>
           <button
             type="button"
-            onClick={() => onNavigate('admin_supervisors')}
-            className="min-h-[38px] px-3.5 rounded-xl border border-slate-200 text-xs font-semibold text-[#0F1B2D] hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
+            onClick={() => onNavigate('admin_approvals')}
+            className="h-8 px-3 rounded-lg bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
           >
-            {lang === 'hi' ? 'सुपरवाइजर प्रबंधित करें' : 'Manage Supervisors'}
+            <span>Open Escalations</span>
+            <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
+      ) : null}
 
-        {siteRows.length === 0 ? (
-          <div className="p-6 text-sm text-slate-500">
-            {lang === 'hi'
-              ? 'अभी कोई साइट रिकॉर्ड उपलब्ध नहीं है।'
-              : 'No site records loaded yet.'}
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-500">
-                  <th className="py-3 px-4">{lang === 'hi' ? 'साइट ID व नाम' : 'Site ID & Name'}</th>
-                  <th className="py-3 px-4">{lang === 'hi' ? 'नियुक्त सुपरवाइजर' : 'Assigned Supervisors'}</th>
-                  <th className="py-3 px-4 text-right">{lang === 'hi' ? 'लेबर' : 'Crew'}</th>
-                  <th className="py-3 px-4 text-right">{lang === 'hi' ? 'आज उपस्थित' : 'Present'}</th>
-                  <th className="py-3 px-4 text-right">{lang === 'hi' ? 'लंबित' : 'Pending'}</th>
-                  <th className="py-3 px-4 text-right">{lang === 'hi' ? 'शिकायत' : 'Complaints'}</th>
-                  <th className="py-3 px-4 text-right">{lang === 'hi' ? 'कार्रवाई' : 'Action'}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {siteRows.map((row) => {
-                  const active = selectedSiteId === row.siteId;
-                  return (
-                    <tr
-                      key={row.siteId}
-                      className={`hover:bg-slate-50/80 transition-colors ${
-                        active ? 'bg-amber-50/50' : ''
-                      }`}
-                    >
-                      <td className="py-3 px-4">
-                        <p className="font-semibold text-slate-900">{row.siteName}</p>
-                        <p className="text-xs font-mono text-slate-500">{row.siteId}</p>
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-700">
-                        {row.supervisorNames.length > 0 ? (
-                          row.supervisorNames.join(', ')
-                        ) : (
-                          <span className="text-amber-700 font-medium">
-                            {lang === 'hi' ? 'कोई सक्रिय सुपरवाइजर नहीं' : 'Unassigned'}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900">
-                        {row.crewCount}
-                        {row.rosterPendingCount > 0 ? (
-                          <span className="text-xs text-slate-400"> (+{row.rosterPendingCount})</span>
-                        ) : null}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 font-semibold">
-                        <div>{row.presentToday}</div>
-                        <div className="mt-1 w-16 ml-auto h-1.5 rounded-full bg-slate-100 overflow-hidden">
-                          <div
-                            className="h-full bg-emerald-600 rounded-full"
-                            style={{
-                              width: `${
-                                row.crewCount > 0
-                                  ? Math.min(100, Math.round((row.presentToday / row.crewCount) * 100))
-                                  : 0
-                              }%`,
-                            }}
-                          />
-                        </div>
-                        <div className="text-[10px] font-medium text-slate-500 mt-0.5 tabular-nums">
-                          {row.crewCount > 0
-                            ? `${Math.round((row.presentToday / row.crewCount) * 100)}%`
-                            : '0%'}
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-amber-700 font-semibold">
-                        {row.pendingRequests}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-red-700 font-semibold">
-                        {row.openComplaints}
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => onSelectSite(active ? 'all' : row.siteId)}
-                          className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap ${
-                            active
-                              ? 'bg-[#0F1B2D] text-white'
-                              : 'border border-slate-200 text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          {active
-                            ? lang === 'hi'
-                              ? 'चयनित'
-                              : 'Selected'
-                            : lang === 'hi'
-                              ? 'फ़िल्टर करें'
-                              : 'Focus Site'}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+      {/* EXACT 10 Clickable KPI Cards (§1) */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        {kpiCards.map((c) => {
+          const Icon = c.icon;
+          return (
+            <button
+              key={c.label}
+              type="button"
+              onClick={() => onNavigate(c.target)}
+              className="text-left bg-white border border-slate-200 rounded-xl p-4 hover:border-slate-400 hover:shadow-xs transition-all cursor-pointer group"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span className="truncate">{c.label}</span>
+                <Icon className="w-4 h-4 text-slate-400 group-hover:text-slate-700 shrink-0" />
+              </div>
+              <p className={`text-2xl font-bold font-mono tabular-nums mt-2 ${c.tone}`}>
+                {c.value}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1 truncate">{c.sub}</p>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Priority Escalations & SLA Feed + Urgent Safety Desk Shortcut */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-red-700" />
-              <span>
-                {lang === 'hi' ? 'SLA व एस्केलेटेड प्राथमिकता सूची' : 'Priority SLA & Escalated Items'}
-              </span>
-            </h3>
-            <button
-              type="button"
-              onClick={() => onNavigate('admin_approvals')}
-              className="text-xs font-semibold text-[#0F1B2D] hover:underline inline-flex items-center gap-1 cursor-pointer"
-            >
-              <span>{lang === 'hi' ? 'सभी खोलें' : 'Open Queue'}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+      {/* Widgets Row 1: Attendance Graph (Daily/Weekly/Monthly) + Finance Overview */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-emerald-600" />
+                <span>Attendance Trend</span>
+              </h3>
+              <p className="text-xs text-slate-500">Switch between Daily (14d), Weekly (4w), and Monthly (4m)</p>
+            </div>
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-semibold">
+              {(['daily', 'weekly', 'monthly'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setGraphMode(m)}
+                  className={`px-3 py-1 rounded-md capitalize cursor-pointer ${
+                    graphMode === m ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
           </div>
 
-          {metrics.slaBreached.length === 0 && metrics.urgentPending.length === 0 ? (
-            <p className="text-sm text-slate-500 py-2">
-              {lang === 'hi'
-                ? 'कोई SLA ओवरड्यू या एस्केलेटेड अनुरोध नहीं है।'
-                : 'No SLA breaches or escalated requests right now.'}
-            </p>
+          <div className="h-44 flex items-end justify-between gap-2 pt-4">
+            {chartBars.map((b) => (
+              <div key={b.label} className="flex-1 flex flex-col items-center gap-1 group h-full justify-end">
+                <span className="text-[10px] font-mono font-semibold text-slate-500 opacity-0 group-hover:opacity-100">
+                  {b.pct}%
+                </span>
+                <div className="w-full max-w-[36px] bg-slate-100 rounded-t-md h-32 flex items-end overflow-hidden">
+                  <div
+                    title={`${b.label}: ${b.count} present logs (${b.pct}%)`}
+                    className={`w-full rounded-t-md transition-all ${
+                      b.pct >= 75 ? 'bg-emerald-500' : b.pct >= 40 ? 'bg-amber-500' : 'bg-slate-300'
+                    }`}
+                    style={{ height: `${Math.max(5, b.pct)}%` }}
+                  />
+                </div>
+                <span className="text-[10px] font-mono text-slate-500">{b.label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Salary, Advance & Payment Overview + PPE Summary */}
+        <div className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Wallet className="w-4 h-4 text-sky-600" />
+              <span>Payroll & Advance ({monthKey})</span>
+            </h3>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="p-2.5 rounded-lg bg-slate-50">
+                <p className="text-slate-500">Total Net</p>
+                <p className="text-base font-bold font-mono text-slate-900">{formatINR(financeOverview.totalPayroll)}</p>
+              </div>
+              <div className="p-2.5 rounded-lg bg-emerald-50">
+                <p className="text-emerald-700">Paid (UTR)</p>
+                <p className="text-base font-bold font-mono text-emerald-800">{formatINR(financeOverview.paidAmount)}</p>
+              </div>
+              <div className="p-2.5 rounded-lg bg-amber-50">
+                <p className="text-amber-800">Pending Pay</p>
+                <p className="text-base font-bold font-mono text-amber-900">{formatINR(financeOverview.pendingAmount)}</p>
+              </div>
+              <div className="p-2.5 rounded-lg bg-red-50">
+                <p className="text-red-700">Advances</p>
+                <p className="text-base font-bold font-mono text-red-800">{formatINR(financeOverview.monthAdvance)}</p>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('admin_safety')}
+            className="w-full text-left bg-white border border-slate-200 hover:border-amber-300 rounded-xl p-4 flex items-center justify-between gap-3 cursor-pointer"
+          >
+            <div>
+              <p className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                <HardHat className="w-4 h-4 text-amber-600" />
+                <span>PPE Pending / Overdue</span>
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {kpis.ppePendingCount} pending · {kpis.ppeOverdueCount} overdue · {maxPpeOverdue} low-stock item(s)
+              </p>
+            </div>
+            <ArrowRight className="w-4 h-4 text-slate-400" />
+          </button>
+        </div>
+      </div>
+
+      {/* Widgets Row 2: Site Distribution + Supervisor Performance + Recent Activity */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* Site-wise worker distribution */}
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-sky-600" />
+              <span>Site-wise Distribution</span>
+            </h3>
+            {selectedSiteId !== 'all' ? (
+              <button type="button" onClick={() => onSelectSite('all')} className="text-[11px] font-semibold text-sky-700 cursor-pointer">
+                Clear Filter
+              </button>
+            ) : null}
+          </div>
+          {siteDistribution.length === 0 ? (
+            <p className="text-xs text-slate-500">No sites found.</p>
           ) : (
-            <ul className="divide-y divide-slate-100">
-              {(metrics.slaBreached.length > 0 ? metrics.slaBreached : metrics.urgentPending)
-                .slice(0, 6)
-                .map((req) => {
-                  const w = workers.find((x) => x.ownerId === req.ownerId);
-                  return (
-                    <li
-                      key={`${req.ownerId}_${req.id}`}
-                      className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-900 truncate">
-                          {req.title}
-                          {req.amount > 0 ? ` · ${formatINR(req.amount)}` : ''}
-                        </p>
-                        <p className="text-xs text-slate-500 font-mono truncate">
-                          {w?.fullName || req.workerName || 'Worker'} · {req.siteId || w?.siteId || ''} · SLA{' '}
-                          {req.slaHours}h
-                        </p>
-                      </div>
-                      <StatusText status={req.status} lang={lang} />
-                    </li>
-                  );
-                })}
-            </ul>
+            <div className="space-y-3">
+              {siteDistribution.slice(0, 6).map((s) => {
+                const pct = s.crew > 0 ? Math.round((s.present / s.crew) * 100) : 0;
+                return (
+                  <button
+                    key={s.siteId}
+                    type="button"
+                    onClick={() => onSelectSite(selectedSiteId === s.siteId ? 'all' : s.siteId)}
+                    className="w-full text-left space-y-1 cursor-pointer hover:opacity-85"
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-slate-800 truncate">{s.siteName}</span>
+                      <span className="font-mono text-slate-600">{s.present}/{s.crew} ({pct}%)</span>
+                    </div>
+                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                      <div className="h-full bg-emerald-600 rounded-full" style={{ width: `${pct}%` }} />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
+        {/* Supervisor Performance Indicators */}
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <HardHat className="w-4 h-4 text-amber-600" />
-              <span>{lang === 'hi' ? 'गोपनीय शिकायतें व सेफ्टी OTP' : 'Confidential Vault & PPE Status'}</span>
+              <span>Supervisor Performance</span>
             </h3>
-            <button
-              type="button"
-              onClick={() => onNavigate('admin_confidential')}
-              className="text-xs font-semibold text-red-700 hover:underline inline-flex items-center gap-1 cursor-pointer"
-            >
-              <span>{lang === 'hi' ? 'वॉल्ट खोलें' : 'Open Vault'}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+            <button type="button" onClick={() => onNavigate('admin_supervisors')} className="text-[11px] font-semibold text-slate-600 hover:underline cursor-pointer">
+              View All
             </button>
           </div>
-
-          <p className="text-xs text-slate-600 leading-relaxed">
-            {lang === 'hi'
-              ? 'गोपनीय शिकायतें (सुपरवाइजर दुर्व्यवहार, धमकी, उत्पीड़न) केवल आपको दिखती हैं — किसी भी सुपरवाइजर ऐप में नहीं दिखतीं।'
-              : 'Confidential complaints hide worker identity from all site supervisors and route exclusively to your Admin Vault.'}
-          </p>
-
-          {metrics.openConfidential.length === 0 ? (
-            <p className="text-sm text-slate-500 py-1">
-              {lang === 'hi' ? 'कोई खुली गोपनीय शिकायत नहीं।' : 'No open confidential complaints.'}
-            </p>
+          {supervisorStats.length === 0 ? (
+            <p className="text-xs text-slate-500">No supervisors registered.</p>
           ) : (
-            <ul className="divide-y divide-slate-100">
-              {metrics.openConfidential.slice(0, 4).map((c) => (
-                <li
-                  key={c.id}
-                  className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
-                >
+            <div className="divide-y divide-slate-100">
+              {supervisorStats.slice(0, 5).map(({ sup, assignedCrew, resolved, pending, overdue }) => (
+                <div key={sup.email} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-2 text-xs">
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-slate-900 truncate">
-                      {c.trackingCode} · {c.category.replaceAll('_', ' ')}
+                    <p className="font-semibold text-slate-900 truncate">{sup.fullName}</p>
+                    <p className="text-[10px] text-slate-500 truncate">
+                      {sup.assignedSiteName} · {assignedCrew} workers
                     </p>
-                    <p className="text-xs text-slate-600 truncate">{c.description}</p>
                   </div>
-                  <StatusText status={c.status} lang={lang} />
+                  <div className="text-right font-mono shrink-0">
+                    <span className="text-emerald-700 font-bold">{resolved} OK</span>
+                    <span className="mx-1 text-slate-300">|</span>
+                    <span className={overdue > 0 ? 'text-red-700 font-bold' : 'text-slate-500'}>
+                      {overdue > 0 ? `${overdue} SLA!` : `${pending} pend`}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Recent Activity Feed */}
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Activity className="w-4 h-4 text-emerald-600" />
+              <span>Recent Activity Feed</span>
+            </h3>
+            <button type="button" onClick={() => onNavigate('admin_sla_audit')} className="text-[11px] font-semibold text-slate-600 hover:underline cursor-pointer">
+              Audit Logs
+            </button>
+          </div>
+          {recentActivity.length === 0 ? (
+            <p className="text-xs text-slate-500">No recent activity logged yet.</p>
+          ) : (
+            <ul className="space-y-2.5">
+              {recentActivity.map((item) => (
+                <li key={item.id} className="flex items-start gap-2.5 text-xs">
+                  <span className={`w-2 h-2 rounded-full mt-1.5 shrink-0 ${item.tone}`} />
+                  <div className="min-w-0">
+                    <p className="font-semibold text-slate-800 truncate">{item.title}</p>
+                    <p className="text-[11px] text-slate-500 truncate">{item.sub}</p>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -665,150 +657,168 @@ export function AdminOverviewView({
         </div>
       </div>
 
-      {/* Broadcast Notice Board Manager (Admin -> Supervisors & Workers) */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
+      {/* Widgets Row 3: Pending Approval Chart + Today's Important Events (PDF §1) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* Pending Approval Stage Breakdown Chart */}
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-              <Megaphone className="w-4 h-4 text-amber-600" />
-              <span>
-                {lang === 'hi'
-                  ? 'ब्रॉडकास्ट नोटिस बोर्ड (सभी साइट्स व टीम)'
-                  : 'Broadcast Notice Board (All Apps)'}
-              </span>
+              <ClipboardCheck className="w-4 h-4 text-indigo-600" />
+              <span>{lang === 'hi' ? 'लंबित स्वीकृति चार्ट (Approval Stages)' : 'Pending Approval Chart'}</span>
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {lang === 'hi'
-                ? 'शिफ्ट, सुरक्षा, वेतन या ज़रूरी घोषणा सीधे लेबर व सुपरवाइजर ऐप पर भेजें'
-                : 'Publish shift, safety, payroll, or urgent notices directly to Worker and Supervisor apps'}
-            </p>
-          </div>
-          <span className="text-xs font-mono text-slate-500 tabular-nums">
-            {notices.length} {lang === 'hi' ? 'सक्रिय' : 'active'}
-          </span>
-        </div>
-
-        <form onSubmit={handlePublishNotice} className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50/70 border border-slate-200 rounded-xl p-4">
-          <input
-            type="text"
-            required
-            value={noticeTitle}
-            onChange={(e) => setNoticeTitle(e.target.value)}
-            placeholder={lang === 'hi' ? 'नोटिस शीर्षक (जैसे: कल शिफ्ट 7:30 AM)' : 'Notice title (e.g., Shift starts 7:30 AM tomorrow)'}
-            className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm"
-          />
-          <div className="grid grid-cols-3 gap-2">
-            <select
-              value={noticeCategory}
-              onChange={(e) => setNoticeCategory(e.target.value as NoticeCategory)}
-              className="h-10 rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium"
-            >
-              <option value="general">{lang === 'hi' ? 'सामान्य' : 'General'}</option>
-              <option value="urgent">{lang === 'hi' ? 'अति आवश्यक' : 'Urgent'}</option>
-              <option value="safety">{lang === 'hi' ? 'सुरक्षा' : 'Safety'}</option>
-              <option value="shift">{lang === 'hi' ? 'शिफ्ट' : 'Shift'}</option>
-              <option value="payroll">{lang === 'hi' ? 'वेतन' : 'Payroll'}</option>
-            </select>
-            <select
-              value={noticeAudience}
-              onChange={(e) => setNoticeAudience(e.target.value as NoticeAudience)}
-              className="h-10 rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium"
-            >
-              <option value="all">{lang === 'hi' ? 'सभी' : 'Everyone'}</option>
-              <option value="workers">{lang === 'hi' ? 'केवल लेबर' : 'Workers'}</option>
-              <option value="supervisors">{lang === 'hi' ? 'केवल सुपरवाइजर' : 'Supervisors'}</option>
-            </select>
-            <select
-              value={noticeSite}
-              onChange={(e) => setNoticeSite(e.target.value)}
-              className="h-10 rounded-xl border border-slate-200 bg-white px-2 text-xs font-medium"
-            >
-              <option value="all">{lang === 'hi' ? 'सभी साइट' : 'All Sites'}</option>
-              {siteRows.map((row) => (
-                <option key={row.siteId} value={row.siteId}>
-                  {row.siteName}
-                </option>
-              ))}
-            </select>
-          </div>
-          <textarea
-            required
-            rows={2}
-            value={noticeMsg}
-            onChange={(e) => setNoticeMsg(e.target.value)}
-            placeholder={lang === 'hi' ? 'पूरा संदेश लिखें...' : 'Write full announcement message...'}
-            className="md:col-span-2 rounded-xl border border-slate-200 bg-white p-3 text-sm"
-          />
-          <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={noticePinned}
-                onChange={(e) => setNoticePinned(e.target.checked)}
-                className="rounded border-slate-300"
-              />
-              <span>{lang === 'hi' ? 'शीर्ष पर पिन रखें' : 'Pin at top'}</span>
-            </label>
             <button
-              type="submit"
-              className="min-h-[40px] px-5 rounded-xl bg-[#0F1B2D] hover:bg-[#1B2D47] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              type="button"
+              onClick={() => onNavigate('admin_approvals')}
+              className="text-[11px] font-semibold text-indigo-700 hover:underline cursor-pointer"
             >
-              <Megaphone className="w-3.5 h-3.5 text-amber-400" />
-              <span>{lang === 'hi' ? 'नोटिस प्रकाशित करें' : 'Publish Notice'}</span>
+              {lang === 'hi' ? 'कतार खोलें →' : 'Open Queue →'}
             </button>
           </div>
-          {noticeFeedback ? (
-            <p className="md:col-span-2 text-xs font-medium text-emerald-700">{noticeFeedback}</p>
-          ) : null}
-        </form>
-
-        {notices.length === 0 ? (
-          <p className="text-xs text-slate-500">
-            {lang === 'hi' ? 'अभी कोई प्रकाशित नोटिस नहीं है।' : 'No active broadcast notices yet.'}
-          </p>
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {notices.map((n) => (
-              <li key={n.id} className="py-3 flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-100 text-slate-700">
-                      {n.category}
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-500">
-                      {n.audience} · {n.siteId}
-                    </span>
-                    <p className="text-sm font-semibold text-slate-900">{n.title}</p>
+          {(() => {
+            const supPend = requests.filter((r) => r.status === 'pending' && !/\[FWD:(HR|ADMIN)\]/i.test(r.adminNote || '')).length;
+            const hrPend = requests.filter((r) => r.status === 'pending' && /\[FWD:HR\]/i.test(r.adminNote || '')).length;
+            const adminEsc = requests.filter((r) => r.status === 'escalated' || (r.status === 'pending' && /\[FWD:ADMIN\]/i.test(r.adminNote || ''))).length;
+            const approved = requests.filter((r) => ['approved', 'confirmed', 'resolved'].includes(r.status)).length;
+            const rejected = requests.filter((r) => r.status === 'rejected').length;
+            const maxVal = Math.max(1, supPend, hrPend, adminEsc, approved, rejected);
+            const bars = [
+              { label: lang === 'hi' ? 'सुपरवाइजर लंबित' : 'Supervisor Pending', count: supPend, color: 'bg-amber-500' },
+              { label: lang === 'hi' ? 'HR समीक्षा' : 'HR Review', count: hrPend, color: 'bg-indigo-500' },
+              { label: lang === 'hi' ? 'एडमिन एस्केलेशन' : 'Admin Escalation', count: adminEsc, color: 'bg-red-600' },
+              { label: lang === 'hi' ? 'स्वीकृत / पूर्ण' : 'Approved / Closed', count: approved, color: 'bg-emerald-600' },
+              { label: lang === 'hi' ? 'अस्वीकृत' : 'Rejected', count: rejected, color: 'bg-slate-400' },
+            ];
+            return (
+              <div className="space-y-2.5 pt-1">
+                {bars.map((b) => (
+                  <div key={b.label} className="space-y-1">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-slate-700">{b.label}</span>
+                      <span className="font-mono font-bold text-slate-900">{b.count}</span>
+                    </div>
+                    <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all ${b.color}`}
+                        style={{ width: `${b.count === 0 ? 0 : Math.max(6, Math.round((b.count / maxVal) * 100))}%` }}
+                      />
+                    </div>
                   </div>
-                  <p className="text-xs text-slate-600 mt-1">{n.message}</p>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                ))}
+              </div>
+            );
+          })()}
+        </div>
+
+        {/* Today's Important Events (आज की महत्वपूर्ण घटनाओं की सूची) */}
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <Zap className="w-4 h-4 text-amber-600" />
+              <span>{lang === 'hi' ? 'आज की महत्वपूर्ण घटनाएं' : "Today's Important Events"}</span>
+            </h3>
+            <span className="text-[11px] font-mono text-slate-500">{dateFilter}</span>
+          </div>
+          {(() => {
+            const events: Array<{ id: string; text: string; tag: string; tone: string; target: AdminModuleId }> = [];
+            if (kpis.pendingOnboarding > 0) {
+              events.push({
+                id: 'evt_onb',
+                text: `${kpis.pendingOnboarding} ${lang === 'hi' ? 'नए वर्कर एडमिन स्वीकृति के लिए लंबित' : 'new worker(s) awaiting onboarding approval'}`,
+                tag: 'ONBOARDING',
+                tone: 'bg-sky-50 text-sky-800 border-sky-200',
+                target: 'admin_crew',
+              });
+            }
+            if (kpis.emergencyRequestsCount > 0) {
+              events.push({
+                id: 'evt_emg',
+                text: `${kpis.emergencyRequestsCount} ${lang === 'hi' ? 'आपातकालीन पैसे अनुरोध (1 घंटा SLA)' : 'emergency money request(s) (1h SLA)'}`,
+                tag: 'EMERGENCY',
+                tone: 'bg-red-50 text-red-800 border-red-200',
+                target: 'admin_advance_money',
+              });
+            }
+            if (kpis.overdueRequestsCount > 0) {
+              events.push({
+                id: 'evt_sla',
+                text: `${kpis.overdueRequestsCount} ${lang === 'hi' ? 'आवेदन SLA समय सीमा पार कर चुके हैं' : 'request(s) escalated past SLA deadline'}`,
+                tag: 'SLA BREACH',
+                tone: 'bg-red-50 text-red-800 border-red-200',
+                target: 'admin_sla_audit',
+              });
+            }
+            if (kpis.ppePendingCount > 0) {
+              events.push({
+                id: 'evt_ppe',
+                text: `${kpis.ppePendingCount} ${lang === 'hi' ? 'PPE सुरक्षा उपकरण वितरण लंबित' : 'safety PPE request(s) pending OTP handover'}`,
+                tag: 'SAFETY',
+                tone: 'bg-amber-50 text-amber-900 border-amber-200',
+                target: 'admin_safety',
+              });
+            }
+            if (kpis.openComplaints > 0) {
+              events.push({
+                id: 'evt_cmp',
+                text: `${kpis.openComplaints} ${lang === 'hi' ? 'खुली शिकायतें (सामान्य व गोपनीय)' : 'open complaint(s) (general + confidential)'}`,
+                tag: 'COMPLAINT',
+                tone: 'bg-amber-50 text-amber-900 border-amber-200',
+                target: 'admin_complaints',
+              });
+            }
+            if (maxPpeOverdue > 0) {
+              events.push({
+                id: 'evt_stk',
+                text: `${maxPpeOverdue} ${lang === 'hi' ? 'PPE आइटम का स्टॉक कम है' : 'PPE item(s) below minimum stock threshold'}`,
+                tag: 'LOW STOCK',
+                tone: 'bg-amber-50 text-amber-900 border-amber-200',
+                target: 'admin_safety',
+              });
+            }
+            if (events.length === 0) {
+              return (
+                <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-3 font-medium">
+                  {lang === 'hi' ? 'आज सभी साइट्स सामान्य हैं — कोई तत्काल अलर्ट नहीं।' : 'All sites operating smoothly today — no critical alerts.'}
+                </p>
+              );
+            }
+            return (
+              <div className="space-y-2">
+                {events.map((ev) => (
                   <button
+                    key={ev.id}
                     type="button"
-                    onClick={() => handleTogglePin(n.id)}
-                    className={`p-2 rounded-lg border cursor-pointer ${
-                      n.pinned
-                        ? 'bg-amber-50 border-amber-300 text-amber-700'
-                        : 'border-slate-200 text-slate-400 hover:text-slate-700'
-                    }`}
-                    title={lang === 'hi' ? 'पिन बदलें' : 'Toggle pin'}
+                    onClick={() => onNavigate(ev.target)}
+                    className={`w-full text-left rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-xs hover:opacity-90 cursor-pointer ${ev.tone}`}
                   >
-                    <Pin className="w-3.5 h-3.5" />
+                    <span className="font-semibold">{ev.text}</span>
+                    <span className="font-mono text-[10px] font-bold shrink-0">{ev.tag}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteNotice(n.id)}
-                    className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-red-700 cursor-pointer"
-                    title={lang === 'hi' ? 'हटाएं' : 'Delete'}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
+                ))}
+              </div>
+            );
+          })()}
+        </div>
       </div>
+
+      {/* Emergency / Overdue Quick Action Queue */}
+      {kpis.overdueList.length > 0 ? (
+        <div className="bg-white border border-red-200 rounded-xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-red-800">Overdue Escalation Queue</h3>
+            <button type="button" onClick={() => onNavigate('admin_approvals')} className="text-xs font-semibold text-red-700 hover:underline cursor-pointer">
+              Take Over →
+            </button>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {kpis.overdueList.map((r) => (
+              <div key={`${r.ownerId}_${r.id}`} className="py-2 flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-900 truncate">{r.title} · {r.workerName || 'Worker'}</span>
+                <StatusText status={r.status} lang={lang} />
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

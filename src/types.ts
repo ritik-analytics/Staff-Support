@@ -35,15 +35,28 @@ export type SupervisorModuleId =
 
 export type AdminModuleId =
   | 'admin_overview'
-  | 'admin_attendance'
-  | 'admin_approvals'
-  | 'admin_safety'
   | 'admin_crew'
-  | 'admin_salary'
-  | 'admin_chat'
   | 'admin_supervisors'
+  | 'admin_hr'
+  | 'admin_sites'
+  | 'admin_attendance'
+  | 'admin_attendance_matrix'
+  | 'admin_salary'
+  | 'admin_bulk_payroll'
+  | 'admin_advance_money'
+  | 'admin_leaves'
+  | 'admin_safety'
+  | 'admin_complaints'
+  | 'admin_approvals'
+  | 'admin_notifications'
+  | 'admin_live_monitoring'
+  | 'admin_reports'
+  | 'admin_docs'
+  | 'admin_chat'
+  | 'admin_roles'
   | 'admin_confidential'
-  | 'admin_sla_audit';
+  | 'admin_sla_audit'
+  | 'admin_settings';
 
 export type RequestType =
   | 'advance'

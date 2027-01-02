@@ -1,3 +1,6 @@
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { db } from './firebase';
+
 export type PayMode = 'daily_wage' | 'monthly_fixed';
 
 export interface CustomPayComponent {
@@ -10,8 +13,8 @@ export interface CustomPayComponent {
 
 export interface WorkerPayrollConfig {
   payMode: PayMode;
-  fixedMonthlySalary: number; // e.g., 20000 or 15000
-  basicSalaryMonthly: number; // optional split; defaults to 60% of fixed or calculated
+  fixedMonthlySalary: number;
+  basicSalaryMonthly: number;
   hraMonthly: number;
   mobileAllowance: number;
   performancePay: number;
@@ -23,7 +26,7 @@ export interface WorkerPayrollConfig {
   subDepartment: string;
   arrearsDays: number;
   customComponents: CustomPayComponent[];
-  localPhotoDataUrl?: string; // compressed worker profile photo preview
+  localPhotoDataUrl?: string;
   updatedAt: string;
 }
 
@@ -75,6 +78,37 @@ export function saveWorkerPayrollConfig(
   } catch {
     // ignore storage errors
   }
+  // Best-effort live Firestore sync (works once updated firestore.rules are deployed)
+  void setDoc(
+    doc(db, 'workers', workerId, 'privateProfile', 'payroll'),
+    {
+      ...next,
+      ownerId: workerId,
+      cloudUpdatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  ).catch(() => {
+    // Graceful local-only fallback while rules await deploy
+  });
+}
+
+export async function syncWorkerPayrollConfigFromCloud(
+  workerId: string
+): Promise<WorkerPayrollConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'workers', workerId, 'privateProfile', 'payroll'));
+    if (snap.exists()) {
+      const merged: WorkerPayrollConfig = {
+        ...getDefaultPayrollConfig(),
+        ...(snap.data() as Partial<WorkerPayrollConfig>),
+      };
+      window.localStorage.setItem(`${STORAGE_PREFIX}${workerId}`, JSON.stringify(merged));
+      return merged;
+    }
+  } catch {
+    // Fallback to local
+  }
+  return loadWorkerPayrollConfig(workerId);
 }
 
 const PHOTO_PREFIX = 'svr_worker_photo_v1_';
@@ -97,4 +131,15 @@ export function saveLocalWorkerPhoto(workerId: string, dataUrl: string): void {
   } catch {
     // ignore storage quota errors
   }
+  void setDoc(
+    doc(db, 'workers', workerId, 'privateProfile', 'photo'),
+    {
+      ownerId: workerId,
+      photoDataUrl: dataUrl,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  ).catch(() => {
+    // Graceful local-only fallback
+  });
 }

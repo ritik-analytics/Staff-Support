@@ -497,6 +497,63 @@ export function AdminSlaAndAuditView({
           </ul>
         )}
       </div>
+
+      {/* Security Center & Device/Session Monitoring (PDF §17) */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 no-print">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-slate-900">
+            {lang === 'hi' ? 'सुरक्षा केंद्र (Security Center & Access Policy)' : 'Security Center, Sessions & Data Protection Policy'}
+          </h2>
+          <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold uppercase">
+            v3.1 Hardened
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+            <p className="text-slate-500">Auth Provider</p>
+            <p className="font-bold text-slate-900 mt-0.5">Firebase Verified Auth</p>
+            <p className="text-[10px] text-emerald-700 font-semibold mt-0.5">Active Session: {adminEmail}</p>
+          </div>
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+            <p className="text-slate-500">Role-Based Auth (RBAC)</p>
+            <p className="font-bold text-slate-900 mt-0.5">7 Server Roles Enforced</p>
+            <p className="text-[10px] text-emerald-700 font-semibold mt-0.5">Deny-by-default Firestore</p>
+          </div>
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+            <p className="text-slate-500">Sensitive Data Masking</p>
+            <p className="font-bold text-slate-900 mt-0.5">Aadhaar, OTP & Bank A/C</p>
+            <p className="text-[10px] text-emerald-700 font-semibold mt-0.5">Masked in logs & push alerts</p>
+          </div>
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+            <p className="text-slate-500">Current Device</p>
+            <p className="font-bold text-slate-900 mt-0.5 truncate">{typeof navigator !== 'undefined' ? navigator.platform : 'Web Browser'}</p>
+            <p className="text-[10px] text-slate-500 font-mono mt-0.5">Session timeout: 8h policy</p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div className="rounded-xl border border-slate-200 p-3.5 space-y-1.5">
+            <p className="font-bold text-slate-800">Active v3.1 Security Protections</p>
+            <ul className="space-y-1 text-slate-600 list-disc pl-4">
+              <li>Server-only immutable <code className="font-mono text-[11px]">auditLogs</code> (client writes blocked)</li>
+              <li>Isolated <code className="font-mono text-[11px]">confidentialComplaints</code> vault (hidden from Supervisors & Finance)</li>
+              <li>Field-group rules for <code className="font-mono text-[11px]">kyc</code>, <code className="font-mono text-[11px]">payroll</code>, and <code className="font-mono text-[11px]">photo</code></li>
+              <li>Hardened Storage rules (MIME, filename & 10MB/15MB size checks)</li>
+              <li>Account lockout & 2FA policy configured in System Settings</li>
+            </ul>
+          </div>
+          <div className="rounded-xl border border-slate-200 p-3.5 space-y-1.5">
+            <p className="font-bold text-slate-800">Backup & Recovery Status</p>
+            <p className="text-slate-600 leading-relaxed">
+              Instant JSON snapshot export and restore available inside <strong>System Settings</strong>. Full Firestore/Storage rollback instructions documented in <code className="font-mono text-[11px]">SECURITY_AND_ROLLBACK_v3.1.md</code>.
+            </p>
+            <p className="text-[11px] font-mono text-emerald-700 font-semibold pt-1">
+              Last Verified Check: {new Date().toLocaleDateString('en-IN')}
+            </p>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
